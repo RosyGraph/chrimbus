@@ -24,7 +24,7 @@ func TestPatternPostAuth(t *testing.T) {
 		},
 	}
 
-	handler := pattern("secret", nil, defaultMaxQueuedPatterns)
+	handler := pattern("secret", nil, defaultMaxPatternBytes, defaultMaxQueuedPatterns)
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -50,7 +50,7 @@ func TestPatternPostValidAnimation(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer secret")
 	rec := httptest.NewRecorder()
 
-	pattern("secret", db, defaultMaxQueuedPatterns)(rec, req)
+	pattern("secret", db, defaultMaxPatternBytes, defaultMaxQueuedPatterns)(rec, req)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("want %d, got %d: %s", http.StatusCreated, rec.Code, rec.Body.String())
@@ -89,9 +89,27 @@ func TestPatternPostRejectsWhenQueueIsFull(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer secret")
 	rec := httptest.NewRecorder()
 
-	pattern("secret", db, maxQueued)(rec, req)
+	pattern("secret", db, defaultMaxPatternBytes, maxQueued)(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("want %d, got %d: %s", http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	}
+}
+
+func TestPatternPostRejectsOversizedAnimation(t *testing.T) {
+	t.Setenv("CHRIMBUS_MAX_PATTERN_BYTES", "128")
+	maxBytes, err := maxPatternBytesFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/pattern/", bytes.NewReader(validAnimationBody(t)))
+	req.Header.Set("Authorization", "Bearer secret")
+	rec := httptest.NewRecorder()
+
+	pattern("secret", testPatternDB(t), maxBytes, defaultMaxQueuedPatterns)(rec, req)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("want %d, got %d: %s", http.StatusRequestEntityTooLarge, rec.Code, rec.Body.String())
 	}
 }

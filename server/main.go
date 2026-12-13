@@ -15,6 +15,7 @@ import (
 )
 
 const defaultMaxQueuedPatterns = 5
+const defaultMaxPatternBytes int64 = 64 << 20
 
 var errPatternQueueFull = errors.New("pattern queue is full")
 
@@ -31,6 +32,21 @@ func maxQueuedPatternsFromEnv() (int, error) {
 		return 0, errors.New("CHRIMBUS_MAX_QUEUED_PATTERNS must be a positive integer")
 	}
 	return maxQueued, nil
+}
+
+func maxPatternBytesFromEnv() (int64, error) {
+	value := os.Getenv("CHRIMBUS_MAX_PATTERN_BYTES")
+	if value == "" {
+		return defaultMaxPatternBytes, nil
+	}
+	maxBytes, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("CHRIMBUS_MAX_PATTERN_BYTES must be a positive integer: %w", err)
+	}
+	if maxBytes <= 0 {
+		return 0, errors.New("CHRIMBUS_MAX_PATTERN_BYTES must be a positive integer")
+	}
+	return maxBytes, nil
 }
 
 func openDB() *sql.DB {
@@ -76,7 +92,7 @@ func savePattern(db *sql.DB, animation *spec.Animation, maxQueued int) error {
 	return tx.Commit()
 }
 
-func pattern(apiKey string, db *sql.DB, maxQueued int) http.HandlerFunc {
+func pattern(apiKey string, db *sql.DB, maxBytes int64, maxQueued int) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		reqKey := req.Header.Get("Authorization")
 		if reqKey != "Bearer "+apiKey {
@@ -84,8 +100,14 @@ func pattern(apiKey string, db *sql.DB, maxQueued int) http.HandlerFunc {
 			return
 		}
 		defer req.Body.Close()
-		animation, err := spec.Parse(req.Body)
+		body := http.MaxBytesReader(w, req.Body, maxBytes)
+		animation, err := spec.Parse(body)
 		if err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				http.Error(w, "pattern body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, "failed to read body", http.StatusBadRequest)
 			return
 		}
@@ -107,12 +129,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	maxBytes, err := maxPatternBytesFromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
 	db := openDB()
 	defer db.Close()
 
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /pattern/{$}", pattern(apiKey, db, maxQueued))
+	mux.HandleFunc("POST /pattern/{$}", pattern(apiKey, db, maxBytes, maxQueued))
 	if err := http.ListenAndServe(":8080", mux); err != nil {
 		log.Fatal(err)
 	}
