@@ -2,7 +2,7 @@ package main
 
 import (
 	"database/sql"
-	"fmt"
+	"encoding/json"
 	"log"
 	"net/http"
 	"os"
@@ -29,7 +29,16 @@ func openDB() *sql.DB {
 	return db
 }
 
-func pattern(apiKey string) http.HandlerFunc {
+func savePattern(db *sql.DB, animation *spec.Animation) error {
+	encoded, err := json.Marshal(animation)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec("INSERT INTO patterns (animation) VALUES (?)", string(encoded))
+	return err
+}
+
+func pattern(apiKey string, db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		reqKey := req.Header.Get("Authorization")
 		if reqKey != "Bearer "+apiKey {
@@ -42,7 +51,10 @@ func pattern(apiKey string) http.HandlerFunc {
 			http.Error(w, "failed to read body", http.StatusBadRequest)
 			return
 		}
-		fmt.Printf("pattern = %+v\n", animation)
+		if err := savePattern(db, animation); err != nil {
+			http.Error(w, "failed to save pattern", http.StatusInternalServerError)
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 	}
 }
@@ -54,7 +66,7 @@ func main() {
 
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /pattern/{$}", pattern(apiKey))
+	mux.HandleFunc("POST /pattern/{$}", pattern(apiKey, db))
 	if err := http.ListenAndServe(":8080", mux); err != nil {
 		log.Fatal(err)
 	}
