@@ -71,10 +71,10 @@ func maxPatternBytesFromEnv() (int64, error) {
 	return maxBytes, nil
 }
 
-func openDB() *sql.DB {
+func openDB() (*sql.DB, error) {
 	db, err := sql.Open("sqlite", "chrimbus.db")
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS patterns (
@@ -84,9 +84,10 @@ func openDB() *sql.DB {
 		)
 	`)
 	if err != nil {
-		log.Fatal(err)
+		db.Close()
+		return nil, err
 	}
-	return db
+	return db, nil
 }
 
 func savePattern(db *sql.DB, animation *spec.Animation, maxQueued int) error {
@@ -150,7 +151,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	db := openDB()
+	db, err := openDB()
+	if err != nil {
+		log.Fatal(err)
+	}
 	defer db.Close()
 
 	mux := http.NewServeMux()
