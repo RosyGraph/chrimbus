@@ -4,12 +4,19 @@ import (
 	_ "embed"
 	"encoding/json"
 	"io"
+	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
 //go:embed animation.schema.json
 var animationSchema []byte
+
+var (
+	resolveSchemaOnce sync.Once
+	resolvedSchema    *jsonschema.Resolved
+	resolveSchemaErr  error
+)
 
 type Pixel [3]uint8
 
@@ -19,12 +26,20 @@ type Animation struct {
 	Frames  [][]Pixel `json:"frames"`
 }
 
+func getResolvedSchema() (*jsonschema.Resolved, error) {
+	resolveSchemaOnce.Do(func() {
+		var schema jsonschema.Schema
+		if err := json.Unmarshal(animationSchema, &schema); err != nil {
+			resolveSchemaErr = err
+			return
+		}
+		resolvedSchema, resolveSchemaErr = schema.Resolve(nil)
+	})
+	return resolvedSchema, resolveSchemaErr
+}
+
 func Parse(r io.Reader) (*Animation, error) {
-	var schema jsonschema.Schema
-	if err := json.Unmarshal(animationSchema, &schema); err != nil {
-		return nil, err
-	}
-	resolved, err := schema.Resolve(nil)
+	resolved, err := getResolvedSchema()
 	if err != nil {
 		return nil, err
 	}
