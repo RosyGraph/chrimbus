@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"chrimbus/server/spec"
 )
 
 func TestPatternPostAuth(t *testing.T) {
@@ -61,8 +63,8 @@ func TestPatternPostValidAnimation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parsePattern(bytes.NewReader(body)); err != nil {
-		t.Fatalf("parsePattern rejected valid animation: %v", err)
+	if _, err := spec.Parse(bytes.NewReader(body)); err != nil {
+		t.Fatalf("spec.Parse rejected valid animation: %v", err)
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/pattern/", bytes.NewReader(body))
@@ -74,4 +76,5 @@ func TestPatternPostValidAnimation(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("want %d, got %d: %s", http.StatusCreated, rec.Code, rec.Body.String())
 	}
+
 }
