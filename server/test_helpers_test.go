@@ -6,6 +6,14 @@ import (
 	"testing"
 )
 
+func testServerConfig(apiKey string) serverConfig {
+	return serverConfig{
+		apiKey:            apiKey,
+		maxQueuedPatterns: defaultMaxQueuedPatterns,
+		maxPatternBytes:   defaultMaxPatternBytes,
+	}
+}
+
 func testPatternDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")

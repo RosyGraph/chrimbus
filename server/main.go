@@ -19,6 +19,28 @@ const defaultMaxPatternBytes int64 = 64 << 20
 
 var errPatternQueueFull = errors.New("pattern queue is full")
 
+type serverConfig struct {
+	apiKey            string
+	maxQueuedPatterns int
+	maxPatternBytes   int64
+}
+
+func serverConfigFromEnv() (serverConfig, error) {
+	maxQueuedPatterns, err := maxQueuedPatternsFromEnv()
+	if err != nil {
+		return serverConfig{}, err
+	}
+	maxPatternBytes, err := maxPatternBytesFromEnv()
+	if err != nil {
+		return serverConfig{}, err
+	}
+	return serverConfig{
+		apiKey:            os.Getenv("CHRIMBUS_API_KEY"),
+		maxQueuedPatterns: maxQueuedPatterns,
+		maxPatternBytes:   maxPatternBytes,
+	}, nil
+}
+
 func maxQueuedPatternsFromEnv() (int, error) {
 	value := os.Getenv("CHRIMBUS_MAX_QUEUED_PATTERNS")
 	if value == "" {
@@ -92,15 +114,15 @@ func savePattern(db *sql.DB, animation *spec.Animation, maxQueued int) error {
 	return tx.Commit()
 }
 
-func pattern(apiKey string, db *sql.DB, maxBytes int64, maxQueued int) http.HandlerFunc {
+func pattern(cfg serverConfig, db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		reqKey := req.Header.Get("Authorization")
-		if reqKey != "Bearer "+apiKey {
+		if reqKey != "Bearer "+cfg.apiKey {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		defer req.Body.Close()
-		body := http.MaxBytesReader(w, req.Body, maxBytes)
+		body := http.MaxBytesReader(w, req.Body, cfg.maxPatternBytes)
 		animation, err := spec.Parse(body)
 		if err != nil {
 			var maxBytesErr *http.MaxBytesError
@@ -111,7 +133,7 @@ func pattern(apiKey string, db *sql.DB, maxBytes int64, maxQueued int) http.Hand
 			http.Error(w, "failed to read body", http.StatusBadRequest)
 			return
 		}
-		if err := savePattern(db, animation, maxQueued); err != nil {
+		if err := savePattern(db, animation, cfg.maxQueuedPatterns); err != nil {
 			if errors.Is(err, errPatternQueueFull) {
 				http.Error(w, "pattern queue is full", http.StatusServiceUnavailable)
 				return
@@ -124,12 +146,7 @@ func pattern(apiKey string, db *sql.DB, maxBytes int64, maxQueued int) http.Hand
 }
 
 func main() {
-	apiKey := os.Getenv("CHRIMBUS_API_KEY")
-	maxQueued, err := maxQueuedPatternsFromEnv()
-	if err != nil {
-		log.Fatal(err)
-	}
-	maxBytes, err := maxPatternBytesFromEnv()
+	cfg, err := serverConfigFromEnv()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -138,7 +155,7 @@ func main() {
 
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /pattern/{$}", pattern(apiKey, db, maxBytes, maxQueued))
+	mux.HandleFunc("POST /pattern/{$}", pattern(cfg, db))
 	if err := http.ListenAndServe(":8080", mux); err != nil {
 		log.Fatal(err)
 	}

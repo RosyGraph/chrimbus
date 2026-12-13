@@ -24,7 +24,7 @@ func TestPatternPostAuth(t *testing.T) {
 		},
 	}
 
-	handler := pattern("secret", nil, defaultMaxPatternBytes, defaultMaxQueuedPatterns)
+	handler := pattern(testServerConfig("secret"), nil)
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -50,7 +50,7 @@ func TestPatternPostValidAnimation(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer secret")
 	rec := httptest.NewRecorder()
 
-	pattern("secret", db, defaultMaxPatternBytes, defaultMaxQueuedPatterns)(rec, req)
+	pattern(testServerConfig("secret"), db)(rec, req)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("want %d, got %d: %s", http.StatusCreated, rec.Code, rec.Body.String())
@@ -89,7 +89,9 @@ func TestPatternPostRejectsWhenQueueIsFull(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer secret")
 	rec := httptest.NewRecorder()
 
-	pattern("secret", db, defaultMaxPatternBytes, maxQueued)(rec, req)
+	cfg := testServerConfig("secret")
+	cfg.maxQueuedPatterns = maxQueued
+	pattern(cfg, db)(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("want %d, got %d: %s", http.StatusServiceUnavailable, rec.Code, rec.Body.String())
@@ -107,7 +109,9 @@ func TestPatternPostRejectsOversizedAnimation(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer secret")
 	rec := httptest.NewRecorder()
 
-	pattern("secret", testPatternDB(t), maxBytes, defaultMaxQueuedPatterns)(rec, req)
+	cfg := testServerConfig("secret")
+	cfg.maxPatternBytes = maxBytes
+	pattern(cfg, testPatternDB(t))(rec, req)
 
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("want %d, got %d: %s", http.StatusRequestEntityTooLarge, rec.Code, rec.Body.String())
