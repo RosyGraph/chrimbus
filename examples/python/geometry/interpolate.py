@@ -1,16 +1,19 @@
 import json
 import math
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 ASPECT_RATIO = 1.365
 
 
 def load_v0_mapping():
-    with open("geometry/v0_led_mapping.json", "r") as f:
+    with (REPO_ROOT / "geometry/v0_led_mapping.json").open("r") as f:
         return json.load(f)
 
 
 def load_normalized_v0_mapping():
-    with open("geometry/v0_led_mapping_normalized.json", "r") as f:
+    with (REPO_ROOT / "geometry/v0_led_mapping_normalized.json").open("r") as f:
         return json.load(f)
 
 
@@ -55,7 +58,7 @@ def main():
         new_y = mapping_arr[i][1] + t*(mapping_arr[i+1][1] - mapping_arr[i][1])
         new_mapping.append([new_x, new_y])
     new_mapping = {str(i): t for i, t in enumerate(new_mapping)}
-    with open("geometry/v1_led_mapping.synthetic.json", "w") as f:
+    with (REPO_ROOT / "geometry/v1_led_mapping.synthetic.json").open("w") as f:
         json.dump(new_mapping, f)
 
 main()
