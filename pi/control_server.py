@@ -1,0 +1,203 @@
+"""Authenticated HTTP control for a single, LED-owning playback worker."""
+
+import hmac
+import json
+import os
+import queue
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import board
+import neopixel
+
+from play_animation import PIXEL_BRIGHTNESS, PIXEL_COUNT, validate_animation
+
+
+MAX_REQUEST_BYTES = 16_384
+EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "web/src/examples"
+COMMANDS = queue.Queue(maxsize=1)
+COMMAND_LOCK = threading.Lock()
+STATE_LOCK = threading.Lock()
+STATE = {"status": "idle", "current": None, "stop_event": None}
+
+
+def request_stop():
+    with COMMAND_LOCK:
+        try:
+            COMMANDS.get_nowait()
+        except queue.Empty:
+            pass
+        with STATE_LOCK:
+            event = STATE["stop_event"]
+            was_queued = STATE["status"] == "queued"
+            if event is not None:
+                event.set()
+            if event is None or was_queued:
+                STATE.update(status="idle", current=None, stop_event=None)
+            else:
+                STATE["status"] = "stopping"
+            return STATE["status"]
+
+
+def enqueue_pattern(name, fps, frames, brightness):
+    with COMMAND_LOCK:
+        stop_event = threading.Event()
+        with STATE_LOCK:
+            event = STATE["stop_event"]
+            if event is not None:
+                event.set()
+        try:
+            COMMANDS.get_nowait()
+        except queue.Empty:
+            pass
+        COMMANDS.put_nowait((name, fps, frames, brightness, stop_event))
+        with STATE_LOCK:
+            STATE.update(status="queued", current=name, stop_event=stop_event)
+
+
+def playback_worker():
+    pixels = neopixel.NeoPixel(
+        board.D18,
+        PIXEL_COUNT,
+        brightness=PIXEL_BRIGHTNESS,
+        auto_write=False,
+        pixel_order=neopixel.RGB,
+    )
+    try:
+        while True:
+            name, fps, frames, brightness, stop_event = COMMANDS.get()
+            if stop_event.is_set():
+                continue
+            pixels.brightness = brightness
+            with STATE_LOCK:
+                if STATE["stop_event"] is stop_event:
+                    STATE.update(status="playing", current=name)
+            frame_period = 1 / fps
+            deadline = time.monotonic()
+            try:
+                while not stop_event.is_set():
+                    for frame in frames:
+                        if stop_event.is_set():
+                            break
+                        pixels[:] = [tuple(pixel) for pixel in frame]
+                        pixels.show()
+                        deadline += frame_period
+                        stop_event.wait(max(0, deadline - time.monotonic()))
+                    if time.monotonic() - deadline > frame_period:
+                        deadline = time.monotonic()
+            finally:
+                pixels.fill((0, 0, 0))
+                pixels.show()
+                with STATE_LOCK:
+                    if STATE["stop_event"] is stop_event:
+                        STATE.update(status="idle", current=None, stop_event=None)
+    finally:
+        pixels.deinit()
+
+
+def make_handler(api_token):
+    class Handler(BaseHTTPRequestHandler):
+        def _json(self, status, payload):
+            body = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _authorized(self):
+            supplied = self.headers.get("Authorization", "")
+            expected = f"Bearer {api_token}"
+            if not hmac.compare_digest(supplied, expected):
+                self._json(401, {"error": "unauthorized"})
+                return False
+            return True
+
+        def do_GET(self):
+            if self.path != "/status":
+                self._json(404, {"error": "not found"})
+                return
+            if not self._authorized():
+                return
+            with STATE_LOCK:
+                self._json(200, {"status": STATE["status"], "current": STATE["current"]})
+
+        def do_POST(self):
+            if self.path not in ("/pattern", "/stop"):
+                self._json(404, {"error": "not found"})
+                return
+            if not self._authorized():
+                return
+            if self.path == "/stop":
+                status = request_stop()
+                self._json(202, {"status": status})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > MAX_REQUEST_BYTES:
+                    raise ValueError("request body size is invalid")
+                request = json.loads(self.rfile.read(length))
+                if not isinstance(request, dict):
+                    raise ValueError("request body must be an object")
+                example = request.get("example")
+                if not isinstance(example, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", example):
+                    raise ValueError("example must be a non-empty search string")
+                brightness = request.get("brightness", PIXEL_BRIGHTNESS)
+                if (
+                    not isinstance(brightness, (int, float))
+                    or isinstance(brightness, bool)
+                    or not 0 <= brightness <= 1
+                ):
+                    raise ValueError("brightness must be a number from 0 to 1")
+                available = sorted(EXAMPLES_DIR.glob("*.json"))
+                exact = [path for path in available if path.stem.casefold() == example.casefold()]
+                matches = exact or [
+                    path for path in available if example.casefold() in path.stem.casefold()
+                ]
+                if not matches:
+                    self._json(404, {"error": "example not found"})
+                    return
+                if len(matches) > 1:
+                    self._json(409, {"error": "example name is ambiguous", "matches": [path.stem for path in matches]})
+                    return
+                example_path = matches[0]
+                with example_path.open() as animation_file:
+                    animation = json.load(animation_file)
+                fps, frames = validate_animation(animation)
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
+                self._json(400, {"error": str(error)})
+                return
+            enqueue_pattern(example_path.stem, fps, frames, float(brightness))
+            self._json(202, {"status": "queued", "current": example_path.stem})
+
+        def log_message(self, format, *args):
+            # Do not log request headers, which may contain credentials.
+            super().log_message(format, *args)
+
+    return Handler
+
+
+def main():
+    token = os.environ.get("CHRIMBUS_PI_API_KEY", "")
+    if len(token) < 32:
+        raise SystemExit("CHRIMBUS_PI_API_KEY must be a random secret of at least 32 characters")
+    host = os.environ.get("CHRIMBUS_PI_HOST", "0.0.0.0")
+    port = int(os.environ.get("CHRIMBUS_PI_PORT", "8765"))
+    worker = threading.Thread(target=playback_worker, name="led-playback", daemon=True)
+    worker.start()
+    server = ThreadingHTTPServer((host, port), make_handler(token))
+    print(f"Chrimbus Pi control listening on {host}:{port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        request_stop()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

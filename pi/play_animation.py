@@ -11,10 +11,9 @@ PIXEL_COUNT = 250
 PIXEL_BRIGHTNESS = 0.60
 
 
-def load_animation(path):
-    with path.open() as animation_file:
-        animation = json.load(animation_file)
-
+def validate_animation(animation):
+    if not isinstance(animation, dict):
+        raise ValueError("animation must be an object")
     if animation.get("version") != 1:
         raise ValueError("animation version must be 1")
 
@@ -46,6 +45,12 @@ def load_animation(path):
                 )
 
     return fps, frames
+
+
+def load_animation(path):
+    with path.open() as animation_file:
+        animation = json.load(animation_file)
+    return validate_animation(animation)
 
 
 def main():
