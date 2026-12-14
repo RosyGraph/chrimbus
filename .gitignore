@@ -1,6 +1,7 @@
 .litterbox/
 
 __pycache__
+*.egg-info/
 **.DS_Store
 .idea
 *.mov
