@@ -59,7 +59,7 @@ def main():
         PIXEL_COUNT,
         brightness=PIXEL_BRIGHTNESS,
         auto_write=False,
-        pixel_order=neopixel.GRB,
+        pixel_order=neopixel.RGB,
     )
     frame_delay = 1 / fps
 
