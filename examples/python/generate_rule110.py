@@ -6,8 +6,8 @@ PIXEL_COUNT = 250
 FPS = 12
 GENERATION_COUNT = PIXEL_COUNT
 INTERMEDIATE_FRAMES = 4
-ALIVE_COLOR = (255, 190, 48)
-DEAD_COLOR = (48, 12, 4)
+ALIVE_COLOR = (255, 210, 0)
+DEAD_COLOR = (24, 64, 207)
 OUTPUT = Path(__file__).resolve().parents[2] / "web/src/examples/rule110.json"
 
 
@@ -47,9 +47,15 @@ def main():
             frames.append(interpolate_frame(start_frame, end_frame, fraction))
         cells = following
 
+    frames.append(color_frame(cells))
+    frames.extend(frames[-2:0:-1])
+
     animation = {"version": 1, "fps": FPS, "frames": frames}
     OUTPUT.write_text(json.dumps(animation, separators=(",", ":")) + "\n")
-    print(f"Wrote {len(frames)} frames for {GENERATION_COUNT} Rule 110 generations to {OUTPUT}")
+    print(
+        f"Wrote {len(frames)} frames for {GENERATION_COUNT} Rule 110 generations "
+        f"and the return loop to {OUTPUT}"
+    )
 
 
 if __name__ == "__main__":
