@@ -11,6 +11,28 @@ WHITE_TEST_BRIGHTNESS = 0.65
 WHITE_TEST_SECONDS = 10
 
 
+def play_pixel_test(pixels, stop_event=None):
+    deadline = time.monotonic()
+    try:
+        for index in range(len(pixels)):
+            if stop_event is not None and stop_event.is_set():
+                break
+            pixels.fill((0, 0, 0))
+            pixels[index] = (255, 255, 255)
+            pixels.show()
+            deadline += PIXEL_DELAY_SECONDS
+            wait_seconds = max(0, deadline - time.monotonic())
+            if stop_event is None:
+                time.sleep(wait_seconds)
+            elif stop_event.wait(wait_seconds):
+                break
+            if time.monotonic() - deadline > PIXEL_DELAY_SECONDS:
+                deadline = time.monotonic()
+    finally:
+        pixels.fill((0, 0, 0))
+        pixels.show()
+
+
 def main(white_test=False, grb_test=False):
     brightness = WHITE_TEST_BRIGHTNESS if white_test else 1.0
     pixels = neopixel.NeoPixel(
@@ -29,11 +51,7 @@ def main(white_test=False, grb_test=False):
                 pixels.show()
                 time.sleep(WHITE_TEST_SECONDS // 3)
         else:
-            for index in range(len(pixels)):
-                pixels.fill((0, 0, 0))
-                pixels[index] = (255, 255, 255)
-                pixels.show()
-                time.sleep(PIXEL_DELAY_SECONDS)
+            play_pixel_test(pixels)
     finally:
         pixels.fill((0, 0, 0))
         pixels.show()

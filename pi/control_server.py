@@ -13,6 +13,7 @@ from pathlib import Path
 import board
 import neopixel
 
+from diagnostic import play_pixel_test
 from play_animation import PIXEL_BRIGHTNESS, PIXEL_COUNT, validate_animation
 
 
@@ -53,9 +54,25 @@ def enqueue_pattern(name, fps, frames, brightness):
             COMMANDS.get_nowait()
         except queue.Empty:
             pass
-        COMMANDS.put_nowait((name, fps, frames, brightness, stop_event))
+        COMMANDS.put_nowait(("pattern", name, fps, frames, brightness, stop_event))
         with STATE_LOCK:
             STATE.update(status="queued", current=name, stop_event=stop_event)
+
+
+def enqueue_diagnostic():
+    with COMMAND_LOCK:
+        stop_event = threading.Event()
+        with STATE_LOCK:
+            event = STATE["stop_event"]
+            if event is not None:
+                event.set()
+        try:
+            COMMANDS.get_nowait()
+        except queue.Empty:
+            pass
+        COMMANDS.put_nowait(("diagnostic", "diagnostic", None, None, None, stop_event))
+        with STATE_LOCK:
+            STATE.update(status="queued", current="diagnostic", stop_event=stop_event)
 
 
 def playback_worker():
@@ -68,26 +85,35 @@ def playback_worker():
     )
     try:
         while True:
-            name, fps, frames, brightness, stop_event = COMMANDS.get()
+            kind, name, fps, frames, brightness, stop_event = COMMANDS.get()
             if stop_event.is_set():
                 continue
-            pixels.brightness = brightness
+            if kind == "pattern":
+                pixels.brightness = brightness
+            else:
+                pixels.brightness = 1.0
             with STATE_LOCK:
                 if STATE["stop_event"] is stop_event:
-                    STATE.update(status="playing", current=name)
-            frame_period = 1 / fps
-            deadline = time.monotonic()
+                    STATE.update(
+                        status="diagnostic" if kind == "diagnostic" else "playing",
+                        current=name,
+                    )
             try:
-                while not stop_event.is_set():
-                    for frame in frames:
-                        if stop_event.is_set():
-                            break
-                        pixels[:] = [tuple(pixel) for pixel in frame]
-                        pixels.show()
-                        deadline += frame_period
-                        stop_event.wait(max(0, deadline - time.monotonic()))
-                    if time.monotonic() - deadline > frame_period:
-                        deadline = time.monotonic()
+                if kind == "diagnostic":
+                    play_pixel_test(pixels, stop_event)
+                else:
+                    frame_period = 1 / fps
+                    deadline = time.monotonic()
+                    while not stop_event.is_set():
+                        for frame in frames:
+                            if stop_event.is_set():
+                                break
+                            pixels[:] = [tuple(pixel) for pixel in frame]
+                            pixels.show()
+                            deadline += frame_period
+                            stop_event.wait(max(0, deadline - time.monotonic()))
+                        if time.monotonic() - deadline > frame_period:
+                            deadline = time.monotonic()
             finally:
                 pixels.fill((0, 0, 0))
                 pixels.show()
@@ -126,7 +152,7 @@ def make_handler(api_token):
                 self._json(200, {"status": STATE["status"], "current": STATE["current"]})
 
         def do_POST(self):
-            if self.path not in ("/pattern", "/stop"):
+            if self.path not in ("/pattern", "/stop", "/diagnostic"):
                 self._json(404, {"error": "not found"})
                 return
             if not self._authorized():
@@ -134,6 +160,10 @@ def make_handler(api_token):
             if self.path == "/stop":
                 status = request_stop()
                 self._json(202, {"status": status})
+                return
+            if self.path == "/diagnostic":
+                enqueue_diagnostic()
+                self._json(202, {"status": "queued", "current": "diagnostic"})
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))

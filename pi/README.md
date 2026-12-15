@@ -10,7 +10,9 @@ Base URL: `http://<pi-host>:8765`. All endpoints require
   pattern replaces the current one at the next frame boundary.
 - `POST /stop` — stops playback at the next frame boundary and clears queued
   patterns. Returns `{"status":"idle"}` or `{"status":"stopping"}`.
-- `GET /status` — returns `{"status":"idle|queued|playing|stopping", "current": ...}`.
+- `POST /diagnostic` — runs the 250-pixel diagnostic, holding each pixel for
+  0.5 seconds, then leaves the strip off.
+- `GET /status` — returns `{"status":"idle|queued|playing|diagnostic|stopping", "current": ...}`.
 
 Example:
 
