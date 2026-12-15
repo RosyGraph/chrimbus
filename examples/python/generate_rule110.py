@@ -7,7 +7,7 @@ FPS = 12
 GENERATION_COUNT = PIXEL_COUNT
 INTERMEDIATE_FRAMES = 4
 ALIVE_COLOR = (255, 210, 0)
-DEAD_COLOR = (24, 64, 207)
+BACKGROUND_COLOR = (255, 48, 0)
 OUTPUT = Path(__file__).resolve().parents[2] / "web/src/examples/rule110.json"
 
 
@@ -23,7 +23,7 @@ def next_generation(cells):
 
 
 def color_frame(cells):
-    return [ALIVE_COLOR if cell else DEAD_COLOR for cell in cells]
+    return [ALIVE_COLOR if cell else BACKGROUND_COLOR for cell in cells]
 
 
 def interpolate_frame(start, end, fraction):
