@@ -19,7 +19,7 @@ REPO_ROOT = HERE.parents[1]
 V0_SUPPORT = HERE / "v0_support"
 PIXEL_COUNT = 250
 FPS = 12
-DURATION_SECONDS = 8
+DURATION_SECONDS = 30
 
 sys.path.insert(0, str(V0_SUPPORT))
 import constants as v0_constants
@@ -45,6 +45,7 @@ def write_animation(name, fps, frames):
 def generate_example(pattern, name, *, capture_mode="show", duration=DURATION_SECONDS, fps=FPS):
     """Capture one imported v0 pattern function and write its v1 animation."""
     captured = []
+    capture_times = []
     clock = [0.0]
     last_capture = [-1e9]
     shown = [0]
@@ -69,6 +70,7 @@ def generate_example(pattern, name, *, capture_mode="show", duration=DURATION_SE
         shown[0] += 1
         if clock[0] - last_capture[0] >= interval - 1e-9:
             captured.append(list(pixels._pixels))
+            capture_times.append(clock[0])
             last_capture[0] = clock[0]
         if shown[0] > 100_000:
             raise StopSampling()
@@ -120,4 +122,10 @@ def generate_example(pattern, name, *, capture_mode="show", duration=DURATION_SE
         [[int(color[1]), int(color[0]), int(color[2])] for color in frame[:PIXEL_COUNT]]
         for frame in captured
     ]
-    write_animation(name, fps, frames)
+    output_fps = fps
+    if len(capture_times) > 1:
+        elapsed = capture_times[-1] - capture_times[0]
+        if elapsed > 0:
+            observed_fps = int((len(capture_times) - 1) / elapsed)
+            output_fps = max(1, min(fps, observed_fps))
+    write_animation(name, output_fps, frames)

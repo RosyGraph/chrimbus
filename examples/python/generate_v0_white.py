@@ -15,10 +15,11 @@ def white(pixels, time_limit=TIME_LIMIT):
     while True:
         pixels[:] = [(value, value, value)] * len(pixels)
         pixels.show()
+        time.sleep(1)
         elapsed = time.time() - start
         if elapsed > time_limit * 60:
             break
 
 
 if __name__ == "__main__":
-    generate_example(white, "white", capture_mode="show")
+    generate_example(white, "white", capture_mode="show", duration=30, fps=1)

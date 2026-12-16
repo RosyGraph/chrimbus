@@ -38,4 +38,4 @@ def brazil(pixels, time_limit=TIME_LIMIT):
 
 
 if __name__ == "__main__":
-    generate_example(brazil, "brazil", fps=1)
+    generate_example(brazil, "brazil", duration=30, fps=1)

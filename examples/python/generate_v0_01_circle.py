@@ -31,4 +31,4 @@ def circle(pixels, time_limit=TIME_LIMIT):
 
 
 if __name__ == "__main__":
-    generate_example(circle, "01_circle", fps=1)
+    generate_example(circle, "01_circle", duration=30, fps=1)

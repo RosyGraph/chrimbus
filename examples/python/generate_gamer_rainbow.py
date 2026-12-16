@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 FPS = 24
-CYCLE_SECONDS = 24
+CYCLE_SECONDS = 30
 PIXEL_COUNT = 250
 OUTPUT = Path(__file__).resolve().parents[2] / "web/src/examples/gamer-rainbow.json"
 

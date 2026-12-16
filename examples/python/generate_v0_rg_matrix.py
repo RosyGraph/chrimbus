@@ -12,7 +12,7 @@ from with_neopixel import with_neopixel
 @with_neopixel
 def rg_matrix(pixels, time_limit=TIME_LIMIT):
     start = time.time()
-    delay = 2
+    delay = 1
     matrix = LEDMatrix(
         pixels=pixels,
     )
