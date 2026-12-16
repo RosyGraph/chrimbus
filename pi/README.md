@@ -12,6 +12,9 @@ Base URL: `http://<pi-host>:8765`. All endpoints require
   patterns. Returns `{"status":"idle"}` or `{"status":"stopping"}`.
 - `POST /diagnostic` — runs the 250-pixel diagnostic, holding each pixel for
   0.5 seconds, then leaves the strip off.
+- `POST /parade` — plays every `web/src/examples/*.json` animation once in
+  filename order, then leaves the strip off. Returns the number of examples
+  queued. `/stop` or another playback request can interrupt the parade.
 - `GET /status` — returns `{"status":"idle|queued|playing|diagnostic|stopping", "current": ...}`.
 
 Example:

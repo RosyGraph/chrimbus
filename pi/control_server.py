@@ -75,6 +75,35 @@ def enqueue_diagnostic():
             STATE.update(status="queued", current="diagnostic", stop_event=stop_event)
 
 
+def load_parade():
+    examples = sorted(EXAMPLES_DIR.glob("*.json"))
+    if not examples:
+        raise ValueError("no JSON examples found")
+    parade = []
+    for example_path in examples:
+        with example_path.open() as animation_file:
+            animation = json.load(animation_file)
+        fps, frames = validate_animation(animation)
+        parade.append((example_path.stem, fps, frames))
+    return parade
+
+
+def enqueue_parade(parade):
+    with COMMAND_LOCK:
+        stop_event = threading.Event()
+        with STATE_LOCK:
+            event = STATE["stop_event"]
+            if event is not None:
+                event.set()
+        try:
+            COMMANDS.get_nowait()
+        except queue.Empty:
+            pass
+        COMMANDS.put_nowait(("parade", parade, None, None, None, stop_event))
+        with STATE_LOCK:
+            STATE.update(status="queued", current="parade", stop_event=stop_event)
+
+
 def playback_worker():
     pixels = neopixel.NeoPixel(
         board.D18,
@@ -96,11 +125,27 @@ def playback_worker():
                 if STATE["stop_event"] is stop_event:
                     STATE.update(
                         status="diagnostic" if kind == "diagnostic" else "playing",
-                        current=name,
+                        current="parade" if kind == "parade" else name,
                     )
             try:
                 if kind == "diagnostic":
                     play_pixel_test(pixels, stop_event)
+                elif kind == "parade":
+                    for example_name, example_fps, example_frames in name:
+                        with STATE_LOCK:
+                            if STATE["stop_event"] is stop_event:
+                                STATE["current"] = example_name
+                        frame_period = 1 / example_fps
+                        deadline = time.monotonic()
+                        for frame in example_frames:
+                            if stop_event.is_set():
+                                break
+                            pixels[:] = [tuple(pixel) for pixel in frame]
+                            pixels.show()
+                            deadline += frame_period
+                            stop_event.wait(max(0, deadline - time.monotonic()))
+                        if stop_event.is_set():
+                            break
                 else:
                     frame_period = 1 / fps
                     deadline = time.monotonic()
@@ -152,7 +197,7 @@ def make_handler(api_token):
                 self._json(200, {"status": STATE["status"], "current": STATE["current"]})
 
         def do_POST(self):
-            if self.path not in ("/pattern", "/stop", "/diagnostic"):
+            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade"):
                 self._json(404, {"error": "not found"})
                 return
             if not self._authorized():
@@ -164,6 +209,15 @@ def make_handler(api_token):
             if self.path == "/diagnostic":
                 enqueue_diagnostic()
                 self._json(202, {"status": "queued", "current": "diagnostic"})
+                return
+            if self.path == "/parade":
+                try:
+                    parade = load_parade()
+                except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
+                    self._json(400, {"error": str(error)})
+                    return
+                enqueue_parade(parade)
+                self._json(202, {"status": "queued", "current": "parade", "examples": len(parade)})
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
