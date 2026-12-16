@@ -31,8 +31,11 @@ Base URL: `http://<pi-host>:8765`. All endpoints require
   Unknown names return `404`; ambiguous names return `409` with matches.
   Brightness is optional, from `0` to `1`, and defaults to `0.6`. Starting a
   pattern replaces the current one at the next frame boundary.
-- `POST /stop` — stops playback at the next frame boundary and clears queued
-  patterns. Returns `{"status":"idle"}` or `{"status":"stopping"}`.
+- `POST /stop` — stops playback at the next frame boundary, clears Pi-local
+  commands, and keeps the fallback off. A new submitted pattern or the next
+  active schedule window resumes playback. Patterns already queued on Railway
+  are retained and may play after the stop. Returns `{"status":"idle"}` or
+  `{"status":"stopping"}`.
 - `POST /diagnostic` — runs the 250-pixel diagnostic, holding each pixel for
   0.5 seconds, then leaves the strip off.
 - `POST /parade` — repeatedly plays every `web/src/examples/*.json` animation

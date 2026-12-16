@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import re
+import signal
 import threading
 import time
 from datetime import datetime, timezone
@@ -23,10 +24,12 @@ MAX_REQUEST_BYTES = 16_384
 EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "web/src/examples"
 REPORTS_FILE = Path(__file__).resolve().parent / "reports.txt"
 FALLBACK_EXAMPLE = "v0-twinkly_snow"
+PLAYBACK_SHUTDOWN = object()
 COMMANDS = queue.Queue(maxsize=1)
 COMMAND_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
 REPORTS_LOCK = threading.Lock()
+FALLBACK_SUPPRESSED = False
 STATE = {
     "status": "idle",
     "current": None,
@@ -37,12 +40,14 @@ STATE = {
 
 
 def request_stop():
+    global FALLBACK_SUPPRESSED
     with COMMAND_LOCK:
         try:
             COMMANDS.get_nowait()
         except queue.Empty:
             pass
         with STATE_LOCK:
+            FALLBACK_SUPPRESSED = True
             event = STATE["stop_event"]
             was_queued = STATE["status"] == "queued"
             if event is not None:
@@ -55,6 +60,7 @@ def request_stop():
 
 
 def enqueue_pattern(name, fps, frames, brightness):
+    global FALLBACK_SUPPRESSED
     with COMMAND_LOCK:
         stop_event = threading.Event()
         with STATE_LOCK:
@@ -67,10 +73,12 @@ def enqueue_pattern(name, fps, frames, brightness):
             pass
         COMMANDS.put_nowait(("pattern", name, fps, frames, brightness, stop_event))
         with STATE_LOCK:
+            FALLBACK_SUPPRESSED = False
             STATE.update(status="queued", current=name, stop_event=stop_event, mode="pattern")
 
 
 def enqueue_remote_pattern(fps, frames, is_enabled=lambda: True):
+    global FALLBACK_SUPPRESSED
     with COMMAND_LOCK:
         with STATE_LOCK:
             if not is_enabled():
@@ -93,13 +101,14 @@ def enqueue_remote_pattern(fps, frames, is_enabled=lambda: True):
                 )
             except queue.Full:
                 return
+            FALLBACK_SUPPRESSED = False
             STATE.update(status="queued", current="railway", stop_event=stop_event, mode="remote")
 
 
 def enqueue_fallback(is_enabled=lambda: True):
     with COMMAND_LOCK:
         with STATE_LOCK:
-            if not is_enabled() or STATE["status"] != "idle":
+            if FALLBACK_SUPPRESSED or not is_enabled() or STATE["status"] != "idle":
                 return
             example_path = EXAMPLES_DIR / f"{FALLBACK_EXAMPLE}.json"
             try:
@@ -122,6 +131,13 @@ def enqueue_fallback(is_enabled=lambda: True):
                 stop_event=stop_event,
                 mode="fallback",
             )
+
+
+def resume_fallback(is_enabled=lambda: True):
+    global FALLBACK_SUPPRESSED
+    with STATE_LOCK:
+        FALLBACK_SUPPRESSED = False
+    enqueue_fallback(is_enabled)
 
 
 def operating_window_from_env():
@@ -157,6 +173,7 @@ def operating_window_active(window):
 
 
 def enqueue_diagnostic():
+    global FALLBACK_SUPPRESSED
     with COMMAND_LOCK:
         stop_event = threading.Event()
         with STATE_LOCK:
@@ -169,6 +186,7 @@ def enqueue_diagnostic():
             pass
         COMMANDS.put_nowait(("diagnostic", "diagnostic", None, None, None, stop_event))
         with STATE_LOCK:
+            FALLBACK_SUPPRESSED = False
             STATE.update(status="queued", current="diagnostic", stop_event=stop_event, mode="diagnostic")
 
 
@@ -180,6 +198,7 @@ def list_parade_examples():
 
 
 def enqueue_parade(examples):
+    global FALLBACK_SUPPRESSED
     with COMMAND_LOCK:
         stop_event = threading.Event()
         with STATE_LOCK:
@@ -192,6 +211,7 @@ def enqueue_parade(examples):
             pass
         COMMANDS.put_nowait(("parade", examples, None, None, None, stop_event))
         with STATE_LOCK:
+            FALLBACK_SUPPRESSED = False
             STATE.update(status="queued", current="parade", stop_event=stop_event, mode="parade")
 
 
@@ -222,7 +242,10 @@ def playback_worker():
     )
     try:
         while True:
-            kind, name, fps, frames, brightness, stop_event = COMMANDS.get()
+            command = COMMANDS.get()
+            if command is PLAYBACK_SHUTDOWN:
+                break
+            kind, name, fps, frames, brightness, stop_event = command
             if stop_event.is_set():
                 continue
             if kind in ("pattern", "fallback", "remote_pattern"):
@@ -302,7 +325,11 @@ def playback_worker():
                     if STATE["stop_event"] is stop_event:
                         STATE.update(status="idle", current=None, stop_event=None, mode=None)
     finally:
-        pixels.deinit()
+        try:
+            pixels.fill((0, 0, 0))
+            pixels.show()
+        finally:
+            pixels.deinit()
 
 
 def make_handler(api_token, is_enabled=lambda: True):
@@ -431,14 +458,13 @@ def main():
         operating_window = operating_window_from_env()
     except ValueError as error:
         raise SystemExit(str(error)) from error
+    shutdown_event = threading.Event()
 
     def is_enabled():
-        return operating_window_active(operating_window)
+        return not shutdown_event.is_set() and operating_window_active(operating_window)
 
     host = os.environ.get("CHRIMBUS_PI_HOST", "0.0.0.0")
     port = int(os.environ.get("CHRIMBUS_PI_PORT", "8765"))
-    worker = threading.Thread(target=playback_worker, name="led-playback", daemon=True)
-    worker.start()
 
     def receive_remote_animation(animation):
         try:
@@ -461,30 +487,31 @@ def main():
 
     def monitor_schedule():
         was_enabled = is_enabled()
-        while True:
+        while not shutdown_event.is_set():
             enabled = is_enabled()
             if enabled != was_enabled:
                 if enabled:
                     print("Pi active window started", flush=True)
-                    enqueue_fallback(is_enabled)
+                    resume_fallback(is_enabled)
                 else:
                     print("Pi active window ended; stopping playback", flush=True)
                     request_stop()
                 was_enabled = enabled
-            time.sleep(10)
+            shutdown_event.wait(10)
 
+    worker = threading.Thread(target=playback_worker, name="led-playback", daemon=True)
     railway_client = threading.Thread(
         target=poll_forever,
-        args=(token, playback_is_idle, receive_remote_animation, queue_fallback),
+        args=(token, playback_is_idle, receive_remote_animation, queue_fallback, shutdown_event),
         name="railway-pattern-poller",
         daemon=True,
     )
-    if is_enabled():
-        enqueue_fallback(is_enabled)
-    railway_client.start()
     schedule_monitor = threading.Thread(target=monitor_schedule, name="pi-schedule", daemon=True)
-    schedule_monitor.start()
     server = ThreadingHTTPServer((host, port), make_handler(token, is_enabled))
+
+    def handle_sigterm(signum, frame):
+        raise KeyboardInterrupt
+
     print(f"Chrimbus Pi control listening on {host}:{port}")
     if operating_window is None:
         print("Pi active window: all day", flush=True)
@@ -496,12 +523,29 @@ def main():
             flush=True,
         )
     try:
+        signal.signal(signal.SIGTERM, handle_sigterm)
+        worker.start()
+        if is_enabled():
+            enqueue_fallback(is_enabled)
+        railway_client.start()
+        schedule_monitor.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        request_stop()
+        shutdown_event.set()
         server.server_close()
+        request_stop()
+        with COMMAND_LOCK:
+            try:
+                COMMANDS.get_nowait()
+            except queue.Empty:
+                pass
+            COMMANDS.put_nowait(PLAYBACK_SHUTDOWN)
+        if worker.is_alive():
+            worker.join()
+        if schedule_monitor.is_alive():
+            schedule_monitor.join(timeout=1)
 
 
 if __name__ == "__main__":
