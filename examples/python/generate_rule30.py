@@ -4,7 +4,8 @@ from pathlib import Path
 
 PIXEL_COUNT = 250
 FPS = 12
-GENERATION_COUNT = PIXEL_COUNT
+DURATION_SECONDS = 30
+GENERATION_COUNT = FPS * DURATION_SECONDS
 ALIVE_COLOR = [0, 160, 255]
 OUTPUT = Path(__file__).resolve().parents[2] / "web/src/examples/rule30.json"
 
