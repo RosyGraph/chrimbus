@@ -16,6 +16,7 @@ import neopixel
 
 from diagnostic import play_pixel_test
 from play_animation import PIXEL_BRIGHTNESS, PIXEL_COUNT, validate_animation
+from railway_client import poll_forever
 
 
 MAX_REQUEST_BYTES = 16_384
@@ -68,6 +69,19 @@ def enqueue_pattern(name, fps, frames, brightness):
             STATE.update(status="queued", current=name, stop_event=stop_event, mode="pattern")
 
 
+def enqueue_remote_pattern(fps, frames):
+    with COMMAND_LOCK:
+        with STATE_LOCK:
+            if STATE["status"] != "idle":
+                return
+            stop_event = threading.Event()
+            try:
+                COMMANDS.put_nowait(("remote_pattern", "railway", fps, frames, PIXEL_BRIGHTNESS, stop_event))
+            except queue.Full:
+                return
+            STATE.update(status="queued", current="railway", stop_event=stop_event, mode="remote")
+
+
 def enqueue_diagnostic():
     with COMMAND_LOCK:
         stop_event = threading.Event()
@@ -109,9 +123,18 @@ def enqueue_parade(examples):
 
 def request_skip():
     with STATE_LOCK:
-        if STATE["mode"] != "parade" or STATE["status"] != "playing":
+        if STATE["status"] != "playing":
             return None
-        STATE["skip_generation"] += 1
+        if STATE["mode"] == "parade":
+            STATE["skip_generation"] += 1
+        elif STATE["mode"] == "remote":
+            event = STATE["stop_event"]
+            if event is None:
+                return None
+            event.set()
+            STATE["status"] = "stopping"
+        else:
+            return None
         return STATE["current"]
 
 
@@ -175,6 +198,16 @@ def playback_worker():
                                 break
                             if skip_requested:
                                 continue
+                elif kind == "remote_pattern":
+                    frame_period = 1 / fps
+                    deadline = time.monotonic()
+                    for frame in frames:
+                        if stop_event.is_set():
+                            break
+                        pixels[:] = [tuple(pixel) for pixel in frame]
+                        pixels.show()
+                        deadline += frame_period
+                        stop_event.wait(max(0, deadline - time.monotonic()))
                 else:
                     frame_period = 1 / fps
                     deadline = time.monotonic()
@@ -321,6 +354,25 @@ def main():
     port = int(os.environ.get("CHRIMBUS_PI_PORT", "8765"))
     worker = threading.Thread(target=playback_worker, name="led-playback", daemon=True)
     worker.start()
+    def receive_remote_animation(animation):
+        try:
+            fps, frames = validate_animation(animation)
+        except ValueError as error:
+            print(f"Skipping invalid Railway animation: {error}", flush=True)
+            return
+        enqueue_remote_pattern(fps, frames)
+
+    def playback_is_idle():
+        with STATE_LOCK:
+            return STATE["status"] == "idle"
+
+    railway_client = threading.Thread(
+        target=poll_forever,
+        args=(token, playback_is_idle, receive_remote_animation),
+        name="railway-pattern-poller",
+        daemon=True,
+    )
+    railway_client.start()
     server = ThreadingHTTPServer((host, port), make_handler(token))
     print(f"Chrimbus Pi control listening on {host}:{port}")
     try:

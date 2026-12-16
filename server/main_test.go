@@ -28,7 +28,7 @@ func TestPatternPostAuth(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/pattern/", nil)
+			req := httptest.NewRequest(http.MethodPost, "/pattern", nil)
 			req.Header.Set("Authorization", tt.auth)
 
 			rec := httptest.NewRecorder()
@@ -46,7 +46,7 @@ func TestPatternPostValidAnimation(t *testing.T) {
 	db := testPatternDB(t)
 	body := validAnimationBody(t)
 
-	req := httptest.NewRequest(http.MethodPost, "/pattern/", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/pattern", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer secret")
 	rec := httptest.NewRecorder()
 
@@ -85,7 +85,7 @@ func TestPatternPostRejectsWhenQueueIsFull(t *testing.T) {
 		}
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/pattern/", bytes.NewReader(validAnimationBody(t)))
+	req := httptest.NewRequest(http.MethodPost, "/pattern", bytes.NewReader(validAnimationBody(t)))
 	req.Header.Set("Authorization", "Bearer secret")
 	rec := httptest.NewRecorder()
 
@@ -105,7 +105,7 @@ func TestPatternPostRejectsOversizedAnimation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/pattern/", bytes.NewReader(validAnimationBody(t)))
+	req := httptest.NewRequest(http.MethodPost, "/pattern", bytes.NewReader(validAnimationBody(t)))
 	req.Header.Set("Authorization", "Bearer secret")
 	rec := httptest.NewRecorder()
 

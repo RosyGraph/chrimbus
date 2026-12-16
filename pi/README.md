@@ -1,5 +1,12 @@
 # Pi HTTP API
 
+The control server also polls the Railway queue every five seconds while the
+LEDs are idle. Each retrieved animation plays once, then the Pi polls for the
+next one. Set `CHRIMBUS_PI_API_KEY` to the Pi-only Railway key; the same key
+continues to authenticate the WLAN endpoints. The Railway URL defaults to
+`https://api.chrimbus.rosygraph.com/pattern` and can be overridden with
+`CHRIMBUS_RAILWAY_PATTERN_URL`.
+
 Base URL: `http://<pi-host>:8765`. All endpoints require
 `Authorization: Bearer <CHRIMBUS_PI_API_KEY>`.
 
@@ -15,8 +22,10 @@ Base URL: `http://<pi-host>:8765`. All endpoints require
 - `POST /parade` — repeatedly plays every `web/src/examples/*.json` animation
   in filename order until stopped or replaced. Returns the number of examples
   queued.
-- `POST /skip` — during a parade, skips the current example at the next frame
-  boundary and advances to the next one. Returns `409` if no parade is playing.
+- `POST /skip` — during a parade, advances to the next example; during Railway
+  playback, ends the current animation so the Pi can fetch the next queued one.
+  Both actions happen at the next frame boundary. Returns `409` if nothing can
+  be skipped.
 - `POST /report` — records the current example and UTC timestamp in
   `pi/reports.txt`, then returns both values. The file is created when the
   first report is submitted.
