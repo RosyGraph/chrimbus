@@ -25,6 +25,7 @@ var errPatternQueueFull = errors.New("pattern queue is full")
 
 type serverConfig struct {
 	apiKey            string
+	piAPIKey          string
 	maxQueuedPatterns int
 	maxPatternBytes   int64
 	port              int
@@ -32,6 +33,15 @@ type serverConfig struct {
 }
 
 func serverConfigFromEnv() (serverConfig, error) {
+	apiKey := os.Getenv("CHRIMBUS_API_KEY")
+	piAPIKey := os.Getenv("CHRIMBUS_PI_API_KEY")
+	if apiKey == "" || piAPIKey == "" {
+		return serverConfig{}, errors.New("CHRIMBUS_API_KEY and CHRIMBUS_PI_API_KEY must both be set")
+	}
+	if apiKey == piAPIKey {
+		return serverConfig{}, errors.New("CHRIMBUS_API_KEY and CHRIMBUS_PI_API_KEY must be different")
+	}
+
 	maxQueuedPatterns, err := maxQueuedPatternsFromEnv()
 	if err != nil {
 		return serverConfig{}, err
@@ -49,7 +59,8 @@ func serverConfigFromEnv() (serverConfig, error) {
 		dbPath = defaultDBPath
 	}
 	return serverConfig{
-		apiKey:            os.Getenv("CHRIMBUS_API_KEY"),
+		apiKey:            apiKey,
+		piAPIKey:          piAPIKey,
 		maxQueuedPatterns: maxQueuedPatterns,
 		maxPatternBytes:   maxPatternBytes,
 		port:              port,
@@ -146,7 +157,7 @@ func savePattern(db *sql.DB, animation *spec.Animation, maxQueued int) error {
 func pattern(cfg serverConfig, db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		reqKey := req.Header.Get("Authorization")
-		if reqKey != "Bearer "+cfg.apiKey {
+		if cfg.apiKey == "" || reqKey != "Bearer "+cfg.apiKey {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -171,6 +182,52 @@ func pattern(cfg serverConfig, db *sql.DB) http.HandlerFunc {
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
+	}
+}
+
+func nextPattern(cfg serverConfig, db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		if cfg.piAPIKey == "" || req.Header.Get("Authorization") != "Bearer "+cfg.piAPIKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		tx, err := db.BeginTx(req.Context(), nil)
+		if err != nil {
+			http.Error(w, "failed to claim pattern", http.StatusInternalServerError)
+			return
+		}
+		defer tx.Rollback()
+
+		var animation string
+		err = tx.QueryRowContext(req.Context(), `
+			UPDATE patterns
+			SET pi_claimed_at = CURRENT_TIMESTAMP
+			WHERE id = (
+				SELECT id FROM patterns
+				WHERE pi_claimed_at IS NULL
+				ORDER BY id
+				LIMIT 1
+			)
+			AND pi_claimed_at IS NULL
+			RETURNING animation
+		`).Scan(&animation)
+		if errors.Is(err, sql.ErrNoRows) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err != nil {
+			http.Error(w, "failed to claim pattern", http.StatusInternalServerError)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			http.Error(w, "failed to claim pattern", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(animation))
 	}
 }
 
@@ -202,7 +259,8 @@ func main() {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health", health(db))
-	mux.HandleFunc("POST /pattern/{$}", pattern(cfg, db))
+	mux.HandleFunc("GET /pattern", nextPattern(cfg, db))
+	mux.HandleFunc("POST /pattern", pattern(cfg, db))
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.port),
 		Handler:           mux,
