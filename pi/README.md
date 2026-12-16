@@ -1,11 +1,27 @@
 # Pi HTTP API
 
-The control server also polls the Railway queue every five seconds while the
-LEDs are idle. Each retrieved animation plays once, then the Pi polls for the
-next one. Set `CHRIMBUS_PI_API_KEY` to the Pi-only Railway key; the same key
-continues to authenticate the WLAN endpoints. The Railway URL defaults to
-`https://api.chrimbus.rosygraph.com/pattern` and can be overridden with
-`CHRIMBUS_RAILWAY_PATTERN_URL`.
+The control server plays the local `v0-twinkly_snow` animation as a fallback
+while waiting for Railway patterns. It polls the Railway queue every five
+seconds during fallback playback. Each retrieved animation plays once, then
+the fallback resumes if the queue is empty. Set `CHRIMBUS_PI_API_KEY` to the
+Pi-only Railway key; the same key continues to authenticate the WLAN endpoints.
+The Railway URL defaults to `https://api.chrimbus.rosygraph.com/pattern` and
+can be overridden with `CHRIMBUS_RAILWAY_PATTERN_URL`.
+
+Optional `CHRIMBUS_PI_START_TIME` and `CHRIMBUS_PI_STOP_TIME` variables schedule
+the active window in the Pi's local time, using 24-hour `HH:MM` values. Set
+both or neither. Overnight windows are supported; when neither is set, the Pi
+is active all day. Outside the window, playback and Railway polling stop, and
+local pattern, diagnostic, and parade requests return `503`. The HTTP server
+stays running.
+
+For example, add these to the Pi's `.env` to keep the display active from
+7:00 AM until 10:00 PM:
+
+```sh
+CHRIMBUS_PI_START_TIME=07:00
+CHRIMBUS_PI_STOP_TIME=22:00
+```
 
 Base URL: `http://<pi-host>:8765`. All endpoints require
 `Authorization: Bearer <CHRIMBUS_PI_API_KEY>`.

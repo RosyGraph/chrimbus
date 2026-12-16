@@ -22,6 +22,7 @@ from railway_client import poll_forever
 MAX_REQUEST_BYTES = 16_384
 EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "web/src/examples"
 REPORTS_FILE = Path(__file__).resolve().parent / "reports.txt"
+FALLBACK_EXAMPLE = "v0-twinkly_snow"
 COMMANDS = queue.Queue(maxsize=1)
 COMMAND_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
@@ -69,17 +70,90 @@ def enqueue_pattern(name, fps, frames, brightness):
             STATE.update(status="queued", current=name, stop_event=stop_event, mode="pattern")
 
 
-def enqueue_remote_pattern(fps, frames):
+def enqueue_remote_pattern(fps, frames, is_enabled=lambda: True):
     with COMMAND_LOCK:
         with STATE_LOCK:
-            if STATE["status"] != "idle":
+            if not is_enabled():
                 return
+            fallback_playing = STATE["mode"] == "fallback" and STATE["status"] in ("queued", "playing")
+            if STATE["status"] != "idle" and not fallback_playing:
+                return
+            if STATE["mode"] == "fallback":
+                event = STATE["stop_event"]
+                if event is not None:
+                    event.set()
+                try:
+                    COMMANDS.get_nowait()
+                except queue.Empty:
+                    pass
             stop_event = threading.Event()
             try:
-                COMMANDS.put_nowait(("remote_pattern", "railway", fps, frames, PIXEL_BRIGHTNESS, stop_event))
+                COMMANDS.put_nowait(
+                    ("remote_pattern", "railway", fps, frames, PIXEL_BRIGHTNESS, stop_event)
+                )
             except queue.Full:
                 return
             STATE.update(status="queued", current="railway", stop_event=stop_event, mode="remote")
+
+
+def enqueue_fallback(is_enabled=lambda: True):
+    with COMMAND_LOCK:
+        with STATE_LOCK:
+            if not is_enabled() or STATE["status"] != "idle":
+                return
+            example_path = EXAMPLES_DIR / f"{FALLBACK_EXAMPLE}.json"
+            try:
+                with example_path.open(encoding="utf-8") as animation_file:
+                    animation = json.load(animation_file)
+                fps, frames = validate_animation(animation)
+            except (OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
+                print(f"Could not load fallback animation {example_path.name}: {error}", flush=True)
+                return
+            stop_event = threading.Event()
+            try:
+                COMMANDS.put_nowait(
+                    ("fallback", FALLBACK_EXAMPLE, fps, frames, PIXEL_BRIGHTNESS, stop_event)
+                )
+            except queue.Full:
+                return
+            STATE.update(
+                status="queued",
+                current=FALLBACK_EXAMPLE,
+                stop_event=stop_event,
+                mode="fallback",
+            )
+
+
+def operating_window_from_env():
+    start_value = os.environ.get("CHRIMBUS_PI_START_TIME", "").strip()
+    stop_value = os.environ.get("CHRIMBUS_PI_STOP_TIME", "").strip()
+    if not start_value and not stop_value:
+        return None
+    if not start_value or not stop_value:
+        raise ValueError("CHRIMBUS_PI_START_TIME and CHRIMBUS_PI_STOP_TIME must both be set")
+
+    def parse_clock(name, value):
+        match = re.fullmatch(r"([01][0-9]|2[0-3]):([0-5][0-9])", value)
+        if match is None:
+            raise ValueError(f"{name} must use 24-hour HH:MM format")
+        return int(match.group(1)) * 60 + int(match.group(2))
+
+    start = parse_clock("CHRIMBUS_PI_START_TIME", start_value)
+    stop = parse_clock("CHRIMBUS_PI_STOP_TIME", stop_value)
+    if start == stop:
+        raise ValueError("CHRIMBUS_PI_START_TIME and CHRIMBUS_PI_STOP_TIME must differ")
+    return start, stop
+
+
+def operating_window_active(window):
+    if window is None:
+        return True
+    start, stop = window
+    now = datetime.now()
+    current = now.hour * 60 + now.minute
+    if start < stop:
+        return start <= current < stop
+    return current >= start or current < stop
 
 
 def enqueue_diagnostic():
@@ -151,7 +225,7 @@ def playback_worker():
             kind, name, fps, frames, brightness, stop_event = COMMANDS.get()
             if stop_event.is_set():
                 continue
-            if kind == "pattern":
+            if kind in ("pattern", "fallback", "remote_pattern"):
                 pixels.brightness = brightness
             else:
                 pixels.brightness = 1.0
@@ -231,7 +305,7 @@ def playback_worker():
         pixels.deinit()
 
 
-def make_handler(api_token):
+def make_handler(api_token, is_enabled=lambda: True):
     class Handler(BaseHTTPRequestHandler):
         def _json(self, status, payload):
             body = json.dumps(payload).encode()
@@ -263,6 +337,9 @@ def make_handler(api_token):
                 self._json(404, {"error": "not found"})
                 return
             if not self._authorized():
+                return
+            if self.path in ("/pattern", "/diagnostic", "/parade") and not is_enabled():
+                self._json(503, {"error": "Pi is outside its scheduled active hours"})
                 return
             if self.path == "/stop":
                 status = request_stop()
@@ -350,31 +427,74 @@ def main():
     token = os.environ.get("CHRIMBUS_PI_API_KEY", "")
     if len(token) < 32:
         raise SystemExit("CHRIMBUS_PI_API_KEY must be a random secret of at least 32 characters")
+    try:
+        operating_window = operating_window_from_env()
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+
+    def is_enabled():
+        return operating_window_active(operating_window)
+
     host = os.environ.get("CHRIMBUS_PI_HOST", "0.0.0.0")
     port = int(os.environ.get("CHRIMBUS_PI_PORT", "8765"))
     worker = threading.Thread(target=playback_worker, name="led-playback", daemon=True)
     worker.start()
+
     def receive_remote_animation(animation):
         try:
             fps, frames = validate_animation(animation)
         except ValueError as error:
             print(f"Skipping invalid Railway animation: {error}", flush=True)
             return
-        enqueue_remote_pattern(fps, frames)
+        enqueue_remote_pattern(fps, frames, is_enabled)
 
     def playback_is_idle():
+        if not is_enabled():
+            return False
         with STATE_LOCK:
-            return STATE["status"] == "idle"
+            return STATE["status"] == "idle" or (
+                STATE["mode"] == "fallback" and STATE["status"] in ("queued", "playing")
+            )
+
+    def queue_fallback():
+        enqueue_fallback(is_enabled)
+
+    def monitor_schedule():
+        was_enabled = is_enabled()
+        while True:
+            enabled = is_enabled()
+            if enabled != was_enabled:
+                if enabled:
+                    print("Pi active window started", flush=True)
+                    enqueue_fallback(is_enabled)
+                else:
+                    print("Pi active window ended; stopping playback", flush=True)
+                    request_stop()
+                was_enabled = enabled
+            time.sleep(10)
 
     railway_client = threading.Thread(
         target=poll_forever,
-        args=(token, playback_is_idle, receive_remote_animation),
+        args=(token, playback_is_idle, receive_remote_animation, queue_fallback),
         name="railway-pattern-poller",
         daemon=True,
     )
+    if is_enabled():
+        enqueue_fallback(is_enabled)
     railway_client.start()
-    server = ThreadingHTTPServer((host, port), make_handler(token))
+    schedule_monitor = threading.Thread(target=monitor_schedule, name="pi-schedule", daemon=True)
+    schedule_monitor.start()
+    server = ThreadingHTTPServer((host, port), make_handler(token, is_enabled))
     print(f"Chrimbus Pi control listening on {host}:{port}")
+    if operating_window is None:
+        print("Pi active window: all day", flush=True)
+    else:
+        start, stop = operating_window
+        print(
+            f"Pi active window: {start // 60:02d}:{start % 60:02d}-"
+            f"{stop // 60:02d}:{stop % 60:02d} local time",
+            flush=True,
+        )
     try:
         server.serve_forever()
     except KeyboardInterrupt:
