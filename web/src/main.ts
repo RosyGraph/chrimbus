@@ -3,11 +3,11 @@ import { drawFrame } from "./renderer";
 import { validateAnimation } from "./animation";
 import { play } from "./player";
 
-const DEFAULT_EXAMPLE = "basic";
+const DEFAULT_EXAMPLE = "v0-twinkly_snow";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#display");
 const errDisplay = document.querySelector<HTMLElement>("#error");
-const examplesDiv = document.querySelector<HTMLDivElement>("#examples");
+const examplesDiv = document.querySelector<HTMLParagraphElement>("#examples");
 
 if (!canvas || !errDisplay || !examplesDiv) {
   throw new Error("Unexpected error: missing html elements");
@@ -29,9 +29,12 @@ function setAnimation(ctx: CanvasRenderingContext2D, data: unknown) {
   });
 }
 
-const files = import.meta.glob("./examples/*", {
-  eager: true,
-});
+const files = import.meta.glob(
+  "./examples/{v0-twinkly_snow,rule110,v0-radial_gradient,v0-meteor,v0-dvd_bounce,v0-snake,v0-cluster,v0-candy_cane}.json",
+  {
+    eager: true,
+  },
+);
 const examples = Object.fromEntries(
   Object.entries(files).map(([path, module]) => {
     return [
@@ -72,4 +75,5 @@ Object.entries(examples).forEach(([name, data]) => {
     setAnimation(ctx, data);
   });
   examplesDiv.appendChild(button);
+  examplesDiv.appendChild(document.createTextNode(" "));
 });
