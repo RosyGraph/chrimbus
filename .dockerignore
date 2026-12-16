@@ -1,0 +1,15 @@
+.git
+.direnv
+.litterbox
+.agents
+.aws
+.codex
+node_modules
+web
+examples
+pi
+geometry
+tools
+corrected_led_mapping.json
+chrimbus.db
+*.mp4

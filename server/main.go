@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"time"
 
 	"chrimbus/server/spec"
 	_ "modernc.org/sqlite"
@@ -16,6 +18,8 @@ import (
 
 const defaultMaxQueuedPatterns = 5
 const defaultMaxPatternBytes int64 = 64 << 20
+const defaultPort = 8080
+const defaultDBPath = "chrimbus.db"
 
 var errPatternQueueFull = errors.New("pattern queue is full")
 
@@ -23,6 +27,8 @@ type serverConfig struct {
 	apiKey            string
 	maxQueuedPatterns int
 	maxPatternBytes   int64
+	port              int
+	dbPath            string
 }
 
 func serverConfigFromEnv() (serverConfig, error) {
@@ -34,11 +40,33 @@ func serverConfigFromEnv() (serverConfig, error) {
 	if err != nil {
 		return serverConfig{}, err
 	}
+	port, err := portFromEnv()
+	if err != nil {
+		return serverConfig{}, err
+	}
+	dbPath := os.Getenv("CHRIMBUS_DB_PATH")
+	if dbPath == "" {
+		dbPath = defaultDBPath
+	}
 	return serverConfig{
 		apiKey:            os.Getenv("CHRIMBUS_API_KEY"),
 		maxQueuedPatterns: maxQueuedPatterns,
 		maxPatternBytes:   maxPatternBytes,
+		port:              port,
+		dbPath:            dbPath,
 	}, nil
+}
+
+func portFromEnv() (int, error) {
+	value := os.Getenv("PORT")
+	if value == "" {
+		return defaultPort, nil
+	}
+	port, err := strconv.Atoi(value)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, errors.New("PORT must be an integer from 1 to 65535")
+	}
+	return port, nil
 }
 
 func maxQueuedPatternsFromEnv() (int, error) {
@@ -71,8 +99,8 @@ func maxPatternBytesFromEnv() (int64, error) {
 	return maxBytes, nil
 }
 
-func openDB() (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "chrimbus.db")
+func openDB(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, err
 	}
@@ -146,12 +174,26 @@ func pattern(cfg serverConfig, db *sql.DB) http.HandlerFunc {
 	}
 }
 
+func health(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		ctx, cancel := context.WithTimeout(req.Context(), time.Second)
+		defer cancel()
+		if err := db.PingContext(ctx); err != nil {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok\n"))
+	}
+}
+
 func main() {
 	cfg, err := serverConfigFromEnv()
 	if err != nil {
 		log.Fatal(err)
 	}
-	db, err := openDB()
+	db, err := openDB(cfg.dbPath)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -159,8 +201,16 @@ func main() {
 
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("GET /health", health(db))
 	mux.HandleFunc("POST /pattern/{$}", pattern(cfg, db))
-	if err := http.ListenAndServe(":8080", mux); err != nil {
+	server := &http.Server{
+		Addr:              fmt.Sprintf(":%d", cfg.port),
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	log.Printf("listening on :%d", cfg.port)
+	if err := server.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }
