@@ -25,7 +25,13 @@ COMMANDS = queue.Queue(maxsize=1)
 COMMAND_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
 REPORTS_LOCK = threading.Lock()
-STATE = {"status": "idle", "current": None, "stop_event": None}
+STATE = {
+    "status": "idle",
+    "current": None,
+    "stop_event": None,
+    "mode": None,
+    "skip_generation": 0,
+}
 
 
 def request_stop():
@@ -40,7 +46,7 @@ def request_stop():
             if event is not None:
                 event.set()
             if event is None or was_queued:
-                STATE.update(status="idle", current=None, stop_event=None)
+                STATE.update(status="idle", current=None, stop_event=None, mode=None)
             else:
                 STATE["status"] = "stopping"
             return STATE["status"]
@@ -59,7 +65,7 @@ def enqueue_pattern(name, fps, frames, brightness):
             pass
         COMMANDS.put_nowait(("pattern", name, fps, frames, brightness, stop_event))
         with STATE_LOCK:
-            STATE.update(status="queued", current=name, stop_event=stop_event)
+            STATE.update(status="queued", current=name, stop_event=stop_event, mode="pattern")
 
 
 def enqueue_diagnostic():
@@ -75,23 +81,17 @@ def enqueue_diagnostic():
             pass
         COMMANDS.put_nowait(("diagnostic", "diagnostic", None, None, None, stop_event))
         with STATE_LOCK:
-            STATE.update(status="queued", current="diagnostic", stop_event=stop_event)
+            STATE.update(status="queued", current="diagnostic", stop_event=stop_event, mode="diagnostic")
 
 
-def load_parade():
+def list_parade_examples():
     examples = sorted(EXAMPLES_DIR.glob("*.json"))
     if not examples:
         raise ValueError("no JSON examples found")
-    parade = []
-    for example_path in examples:
-        with example_path.open() as animation_file:
-            animation = json.load(animation_file)
-        fps, frames = validate_animation(animation)
-        parade.append((example_path.stem, fps, frames))
-    return parade
+    return examples
 
 
-def enqueue_parade(parade):
+def enqueue_parade(examples):
     with COMMAND_LOCK:
         stop_event = threading.Event()
         with STATE_LOCK:
@@ -102,9 +102,17 @@ def enqueue_parade(parade):
             COMMANDS.get_nowait()
         except queue.Empty:
             pass
-        COMMANDS.put_nowait(("parade", parade, None, None, None, stop_event))
+        COMMANDS.put_nowait(("parade", examples, None, None, None, stop_event))
         with STATE_LOCK:
-            STATE.update(status="queued", current="parade", stop_event=stop_event)
+            STATE.update(status="queued", current="parade", stop_event=stop_event, mode="parade")
+
+
+def request_skip():
+    with STATE_LOCK:
+        if STATE["mode"] != "parade" or STATE["status"] != "playing":
+            return None
+        STATE["skip_generation"] += 1
+        return STATE["current"]
 
 
 def playback_worker():
@@ -135,21 +143,38 @@ def playback_worker():
                     play_pixel_test(pixels, stop_event)
                 elif kind == "parade":
                     while not stop_event.is_set():
-                        for example_name, example_fps, example_frames in name:
+                        for example_path in name:
+                            if stop_event.is_set():
+                                break
                             with STATE_LOCK:
+                                skip_generation = STATE["skip_generation"]
                                 if STATE["stop_event"] is stop_event:
-                                    STATE["current"] = example_name
+                                    STATE["current"] = example_path.stem
+                            try:
+                                with example_path.open() as animation_file:
+                                    animation = json.load(animation_file)
+                                example_fps, example_frames = validate_animation(animation)
+                            except (OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
+                                print(f"Skipping invalid parade example {example_path.name}: {error}", flush=True)
+                                continue
                             frame_period = 1 / example_fps
                             deadline = time.monotonic()
                             for frame in example_frames:
-                                if stop_event.is_set():
+                                with STATE_LOCK:
+                                    skip_requested = STATE["skip_generation"] != skip_generation
+                                if stop_event.is_set() or skip_requested:
                                     break
                                 pixels[:] = [tuple(pixel) for pixel in frame]
                                 pixels.show()
                                 deadline += frame_period
                                 stop_event.wait(max(0, deadline - time.monotonic()))
+                            del animation, example_frames
+                            with STATE_LOCK:
+                                skip_requested = STATE["skip_generation"] != skip_generation
                             if stop_event.is_set():
                                 break
+                            if skip_requested:
+                                continue
                 else:
                     frame_period = 1 / fps
                     deadline = time.monotonic()
@@ -168,7 +193,7 @@ def playback_worker():
                 pixels.show()
                 with STATE_LOCK:
                     if STATE["stop_event"] is stop_event:
-                        STATE.update(status="idle", current=None, stop_event=None)
+                        STATE.update(status="idle", current=None, stop_event=None, mode=None)
     finally:
         pixels.deinit()
 
@@ -201,7 +226,7 @@ def make_handler(api_token):
                 self._json(200, {"status": STATE["status"], "current": STATE["current"]})
 
         def do_POST(self):
-            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/report"):
+            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report"):
                 self._json(404, {"error": "not found"})
                 return
             if not self._authorized():
@@ -209,6 +234,13 @@ def make_handler(api_token):
             if self.path == "/stop":
                 status = request_stop()
                 self._json(202, {"status": status})
+                return
+            if self.path == "/skip":
+                current = request_skip()
+                if current is None:
+                    self._json(409, {"error": "no parade is playing"})
+                    return
+                self._json(202, {"status": "skipping", "current": current})
                 return
             if self.path == "/report":
                 with STATE_LOCK:
@@ -229,8 +261,8 @@ def make_handler(api_token):
                 return
             if self.path == "/parade":
                 try:
-                    parade = load_parade()
-                except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
+                    parade = list_parade_examples()
+                except ValueError as error:
                     self._json(400, {"error": str(error)})
                     return
                 enqueue_parade(parade)

@@ -15,6 +15,8 @@ Base URL: `http://<pi-host>:8765`. All endpoints require
 - `POST /parade` — repeatedly plays every `web/src/examples/*.json` animation
   in filename order until stopped or replaced. Returns the number of examples
   queued.
+- `POST /skip` — during a parade, skips the current example at the next frame
+  boundary and advances to the next one. Returns `409` if no parade is playing.
 - `POST /report` — records the current example and UTC timestamp in
   `pi/reports.txt`, then returns both values. The file is created when the
   first report is submitted.
