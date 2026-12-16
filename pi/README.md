@@ -12,9 +12,12 @@ Base URL: `http://<pi-host>:8765`. All endpoints require
   patterns. Returns `{"status":"idle"}` or `{"status":"stopping"}`.
 - `POST /diagnostic` — runs the 250-pixel diagnostic, holding each pixel for
   0.5 seconds, then leaves the strip off.
-- `POST /parade` — plays every `web/src/examples/*.json` animation once in
-  filename order, then leaves the strip off. Returns the number of examples
-  queued. `/stop` or another playback request can interrupt the parade.
+- `POST /parade` — repeatedly plays every `web/src/examples/*.json` animation
+  in filename order until stopped or replaced. Returns the number of examples
+  queued.
+- `POST /report` — records the current example and UTC timestamp in
+  `pi/reports.txt`, then returns both values. The file is created when the
+  first report is submitted.
 - `GET /status` — returns `{"status":"idle|queued|playing|diagnostic|stopping", "current": ...}`.
 
 Example:
@@ -24,4 +27,7 @@ curl -H "Authorization: Bearer $CHRIMBUS_PI_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"example":"twink","brightness":0.6}' \
   http://raspberrypi.local:8765/pattern
+
+curl -X POST -H "Authorization: Bearer $CHRIMBUS_PI_API_KEY" \
+  http://raspberrypi.local:8765/report
 ```

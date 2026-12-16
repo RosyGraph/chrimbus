@@ -7,6 +7,7 @@ import queue
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -19,9 +20,11 @@ from play_animation import PIXEL_BRIGHTNESS, PIXEL_COUNT, validate_animation
 
 MAX_REQUEST_BYTES = 16_384
 EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "web/src/examples"
+REPORTS_FILE = Path(__file__).resolve().parent / "reports.txt"
 COMMANDS = queue.Queue(maxsize=1)
 COMMAND_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
+REPORTS_LOCK = threading.Lock()
 STATE = {"status": "idle", "current": None, "stop_event": None}
 
 
@@ -131,21 +134,22 @@ def playback_worker():
                 if kind == "diagnostic":
                     play_pixel_test(pixels, stop_event)
                 elif kind == "parade":
-                    for example_name, example_fps, example_frames in name:
-                        with STATE_LOCK:
-                            if STATE["stop_event"] is stop_event:
-                                STATE["current"] = example_name
-                        frame_period = 1 / example_fps
-                        deadline = time.monotonic()
-                        for frame in example_frames:
+                    while not stop_event.is_set():
+                        for example_name, example_fps, example_frames in name:
+                            with STATE_LOCK:
+                                if STATE["stop_event"] is stop_event:
+                                    STATE["current"] = example_name
+                            frame_period = 1 / example_fps
+                            deadline = time.monotonic()
+                            for frame in example_frames:
+                                if stop_event.is_set():
+                                    break
+                                pixels[:] = [tuple(pixel) for pixel in frame]
+                                pixels.show()
+                                deadline += frame_period
+                                stop_event.wait(max(0, deadline - time.monotonic()))
                             if stop_event.is_set():
                                 break
-                            pixels[:] = [tuple(pixel) for pixel in frame]
-                            pixels.show()
-                            deadline += frame_period
-                            stop_event.wait(max(0, deadline - time.monotonic()))
-                        if stop_event.is_set():
-                            break
                 else:
                     frame_period = 1 / fps
                     deadline = time.monotonic()
@@ -197,7 +201,7 @@ def make_handler(api_token):
                 self._json(200, {"status": STATE["status"], "current": STATE["current"]})
 
         def do_POST(self):
-            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade"):
+            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/report"):
                 self._json(404, {"error": "not found"})
                 return
             if not self._authorized():
@@ -205,6 +209,19 @@ def make_handler(api_token):
             if self.path == "/stop":
                 status = request_stop()
                 self._json(202, {"status": status})
+                return
+            if self.path == "/report":
+                with STATE_LOCK:
+                    current = STATE["current"]
+                timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                try:
+                    with REPORTS_LOCK:
+                        with REPORTS_FILE.open("a", encoding="utf-8") as report_file:
+                            report_file.write(f"{timestamp}\t{current}\n")
+                except OSError as error:
+                    self._json(500, {"error": f"could not save report: {error}"})
+                    return
+                self._json(201, {"reported": current, "timestamp": timestamp})
                 return
             if self.path == "/diagnostic":
                 enqueue_diagnostic()
