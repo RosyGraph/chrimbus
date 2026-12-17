@@ -1,5 +1,4 @@
-import "./style.css";
-import { drawFrame } from "./renderer";
+import { drawFrame, parseGeometry } from "./renderer";
 import { validateAnimation } from "./animation";
 import { play } from "./player";
 
@@ -18,13 +17,19 @@ if (!ctx) {
   throw new Error("2D canvas context unavailable");
 }
 
+const geometryResponse = await fetch(`${import.meta.env.BASE_URL}geometry.json`);
+if (!geometryResponse.ok) {
+  throw new Error("Could not load display geometry");
+}
+const geometry = parseGeometry(await geometryResponse.json());
+
 let stop = () => {};
 function setAnimation(ctx: CanvasRenderingContext2D, data: unknown) {
   const animation = validateAnimation(data);
   let currFrame = 0;
   stop();
   stop = play(animation.fps, () => {
-    drawFrame(ctx, animation.frames[currFrame]);
+    drawFrame(ctx, animation.frames[currFrame], geometry);
     currFrame = (currFrame + 1) % animation.frames.length;
   });
 }
