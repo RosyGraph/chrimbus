@@ -24,6 +24,7 @@ const defaultDBPath = "chrimbus.db"
 var errPatternQueueFull = errors.New("pattern queue is full")
 
 type serverConfig struct {
+	publicGallery     bool
 	apiKey            string
 	piAPIKey          string
 	maxQueuedPatterns int
@@ -59,6 +60,7 @@ func serverConfigFromEnv() (serverConfig, error) {
 		dbPath = defaultDBPath
 	}
 	return serverConfig{
+		publicGallery:     os.Getenv("CHRIMBUS_PUBLIC_GALLERY") == "true",
 		apiKey:            apiKey,
 		piAPIKey:          piAPIKey,
 		maxQueuedPatterns: maxQueuedPatterns,
@@ -245,6 +247,17 @@ func health(db *sql.DB) http.HandlerFunc {
 	}
 }
 
+func routes(cfg serverConfig, db *sql.DB) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", health(db))
+	mux.HandleFunc("GET /pattern", nextPattern(cfg, db))
+	mux.HandleFunc("POST /pattern", pattern(cfg, db))
+	if cfg.publicGallery {
+		registerGallery(mux, db)
+	}
+	return mux
+}
+
 func main() {
 	cfg, err := serverConfigFromEnv()
 	if err != nil {
@@ -256,14 +269,9 @@ func main() {
 	}
 	defer db.Close()
 
-	mux := http.NewServeMux()
-
-	mux.HandleFunc("GET /health", health(db))
-	mux.HandleFunc("GET /pattern", nextPattern(cfg, db))
-	mux.HandleFunc("POST /pattern", pattern(cfg, db))
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.port),
-		Handler:           mux,
+		Handler:           routes(cfg, db),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

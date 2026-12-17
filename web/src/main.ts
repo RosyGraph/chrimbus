@@ -1,84 +1,227 @@
 import { drawFrame, parseGeometry } from "./renderer";
 import { validateAnimation } from "./animation";
 import { play } from "./player";
+import { examples, galleryURL, submissions, type Entry } from "./library";
 
-const DEFAULT_EXAMPLE = "v0-twinkly_snow";
-
-const canvas = document.querySelector<HTMLCanvasElement>("#display");
-const errDisplay = document.querySelector<HTMLElement>("#error");
-const examplesDiv = document.querySelector<HTMLParagraphElement>("#examples");
-
-if (!canvas || !errDisplay || !examplesDiv) {
-  throw new Error("Unexpected error: missing html elements");
-}
-
-const ctx = canvas.getContext("2d");
-if (!ctx) {
-  throw new Error("2D canvas context unavailable");
-}
-
-const geometryResponse = await fetch(`${import.meta.env.BASE_URL}geometry.json`);
-if (!geometryResponse.ok) {
-  throw new Error("Could not load display geometry");
-}
-const geometry = parseGeometry(await geometryResponse.json());
-
+const canvas = document.querySelector<HTMLCanvasElement>("#display")!;
+const ctx = canvas.getContext("2d")!;
+const title = document.querySelector<HTMLElement>("#playing")!;
+const error = document.querySelector<HTMLElement>("#error")!;
+const toggle = document.querySelector<HTMLButtonElement>("#toggle")!;
+const frame = document.querySelector<HTMLInputElement>("#frame")!;
+const clock = document.querySelector<HTMLElement>("#clock")!;
+const search = document.querySelector<HTMLInputElement>("#search")!;
+const list = document.querySelector<HTMLElement>("#examples")!;
+const notice = document.querySelector<HTMLElement>("#notice")!;
+const more = document.querySelector<HTMLButtonElement>("#more")!;
+const upload = document.querySelector<HTMLInputElement>("#animation-upload")!;
+const sources = {
+  repo: document.querySelector<HTMLButtonElement>("#repo")!,
+  local: document.querySelector<HTMLButtonElement>("#local")!,
+  shared: document.querySelector<HTMLButtonElement>("#shared")!,
+};
+type Source = keyof typeof sources;
+const library: Record<Source, Entry[]> = {
+  repo: examples,
+  local: [],
+  shared: [],
+};
+let source: Source = "repo";
+let current: Entry | undefined;
+let pending: Entry | undefined;
+const buttons = new Map<Entry, HTMLButtonElement>();
+let selection: AbortController | undefined;
+let pageRequest: AbortController | undefined;
+let before: number | undefined;
+let pageError = "";
 let stop = () => {};
-function setAnimation(ctx: CanvasRenderingContext2D, data: unknown) {
-  const animation = validateAnimation(data);
-  let currFrame = 0;
-  stop();
-  stop = play(animation.fps, () => {
-    drawFrame(ctx, animation.frames[currFrame], geometry);
-    currFrame = (currFrame + 1) % animation.frames.length;
+
+function time(seconds: number) {
+  return (
+    Math.floor(seconds / 60) +
+    ":" +
+    String(Math.floor(seconds % 60)).padStart(2, "0")
+  );
+}
+
+async function geometryForDisplay() {
+  const response = await fetch(`${import.meta.env.BASE_URL}geometry.json`);
+  if (!response.ok) throw new Error("Could not load display geometry");
+  return parseGeometry(await response.json());
+}
+let geometry: ReturnType<typeof geometryForDisplay> | undefined;
+
+function loadGeometry() {
+  geometry ??= geometryForDisplay().catch((err) => {
+    geometry = undefined;
+    throw err;
   });
+  return geometry;
 }
 
-const files = import.meta.glob(
-  "./examples/{v0-twinkly_snow,rule110,v0-radial_gradient,v0-meteor,v0-dvd_bounce,v0-snake,v0-cluster,v0-candy_cane}.json",
-  {
-    eager: true,
-  },
-);
-const examples = Object.fromEntries(
-  Object.entries(files).map(([path, module]) => {
-    return [
-      path.split("/").pop()!.replace(".json", ""),
-      (module as { default: unknown }).default,
-    ];
-  }),
-);
-setAnimation(ctx, examples[DEFAULT_EXAMPLE]);
-
-const upload = document.querySelector<HTMLInputElement>("#animation-upload");
-if (!upload) {
-  throw new Error("Animation upload not found");
-}
-upload.addEventListener("change", async () => {
-  const file = upload.files?.[0];
-  if (!file) {
-    return;
-  }
+async function select(entry: Entry) {
+  selection?.abort();
+  const request = new AbortController();
+  selection = request;
+  error.textContent = "";
+  pending = entry;
+  updateSelection();
   try {
-    const text = await file.text();
-    const data: unknown = JSON.parse(text);
-    errDisplay.textContent = "";
+    const [map, data] = await Promise.all([
+      loadGeometry(),
+      entry.load(request.signal),
+    ]);
+    if (request.signal.aborted) return;
+    const { frames, fps } = validateAnimation(data);
+    // Keep the current show running until its replacement validates.
     stop();
-    setAnimation(ctx, data);
-  } catch (error) {
-    errDisplay.textContent =
-      error instanceof Error ? error.message : "invalid animation";
+    current = entry;
+    title.textContent = entry.name;
+    frame.max = String(frames.length - 1);
+    frame.disabled = toggle.disabled = false;
+    let index = 0;
+    function draw() {
+      drawFrame(ctx, frames[index], map);
+      frame.value = String(index);
+      clock.textContent = `${time(index / fps)} / ${time(frames.length / fps)}`;
+    }
+    let paused = false;
+    function resume() {
+      paused = false;
+      toggle.textContent = "Pause";
+      stop = play(fps, () => {
+        index = (index + 1) % frames.length;
+        draw();
+      });
+    }
+    function pause() {
+      paused = true;
+      stop();
+      toggle.textContent = "Play";
+    }
+    toggle.onclick = () => (paused ? resume() : pause());
+    frame.oninput = () => {
+      index = frame.valueAsNumber;
+      draw();
+    };
+    draw();
+    resume();
+  } catch (err) {
+    if (request.signal.aborted) return;
+    if (!current) title.textContent = "Select an animation";
+    error.textContent = `${entry.name} — ${err instanceof Error ? err.message : "Could not load animation"}`;
+  } finally {
+    if (!request.signal.aborted) {
+      pending = undefined;
+      updateSelection();
+    }
   }
-});
+}
 
-Object.entries(examples).forEach(([name, data]) => {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "file-button";
-  button.textContent = name;
-  button.addEventListener("click", () => {
-    setAnimation(ctx, data);
-  });
-  examplesDiv.appendChild(button);
-  examplesDiv.appendChild(document.createTextNode(" "));
-});
+function matchesQuery(name: string, query: string) {
+  const normalize = (s: string) => s.toLowerCase().replace(/[-_ ]+/g, " ");
+  return normalize(name).includes(normalize(query));
+}
+
+function renderList() {
+  const entries = library[source];
+  const query = search.value.trim();
+  const matches = entries.filter((entry) => matchesQuery(entry.name, query));
+  const shared = source === "shared";
+  more.hidden = !shared || !before;
+  more.disabled = !!pageRequest;
+  if (shared && pageRequest) notice.textContent = "Loading submissions…";
+  else if (shared && pageError) notice.textContent = pageError;
+  else if (shared && !entries.length)
+    notice.textContent = "No submissions yet.";
+  else if (source === "local" && !entries.length) {
+    notice.textContent = "Open one or more JSON files to preview them here.";
+  } else {
+    notice.textContent = `${matches.length} of ${entries.length} ${shared && before ? "loaded " : ""}animations`;
+  }
+  buttons.clear();
+  for (const entry of matches) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "file-button";
+    button.append(entry.name, document.createElement("small"));
+    button.onclick = () => select(entry);
+    buttons.set(entry, button);
+  }
+  list.replaceChildren(...buttons.values());
+  updateSelection();
+}
+
+// Keep the focused button in place when a download finishes.
+function updateSelection() {
+  for (const [entry, button] of buttons) {
+    const selected =
+      entry === current ||
+      (entry.status && current?.status && entry.name === current.name);
+    button.setAttribute("aria-pressed", String(!!selected));
+    button.lastElementChild!.textContent =
+      entry === pending ? "Loading…" : (entry.status ?? "");
+  }
+}
+
+async function loadPage(cursor?: number) {
+  pageRequest?.abort();
+  const request = new AbortController();
+  pageRequest = request;
+  pageError = "";
+  renderList();
+  try {
+    const page = await submissions(request.signal, cursor);
+    if (request.signal.aborted) return;
+    library.shared = cursor
+      ? library.shared.concat(page.entries)
+      : page.entries;
+    before = page.next;
+  } catch {
+    if (request.signal.aborted) return;
+    pageError = "Could not load submissions. Select Submissions to retry.";
+  } finally {
+    if (!request.signal.aborted) {
+      pageRequest = undefined;
+      if (source === "shared") renderList();
+    }
+  }
+}
+
+function browse(next: Source) {
+  source = next;
+  for (const button of Object.values(sources)) {
+    button.setAttribute("aria-pressed", String(button === sources[next]));
+  }
+  search.value = "";
+  list.scrollTop = 0;
+  if (next === "shared") loadPage();
+  else renderList();
+}
+
+sources.shared.hidden = !galleryURL;
+sources.repo.onclick = () => browse("repo");
+sources.local.onclick = () => browse("local");
+sources.shared.onclick = () => browse("shared");
+more.onclick = () => loadPage(before);
+search.oninput = renderList;
+document.querySelector<HTMLButtonElement>("#open")!.onclick = () =>
+  upload.click();
+upload.onchange = () => {
+  const entries = Array.from(upload.files ?? [], (file): Entry => ({
+    name: file.name,
+    load: async () => JSON.parse(await file.text()),
+  }));
+  if (!entries.length) return;
+  upload.value = "";
+  library.local.unshift(...entries);
+  browse("local");
+  select(entries[0]);
+};
+
+const initial =
+  examples.find((entry) => entry.name === "v0-twinkly_snow") ?? examples[0];
+if (initial) {
+  renderList();
+  select(initial);
+} else browse("local");
