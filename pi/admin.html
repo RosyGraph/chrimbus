@@ -4,18 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Chrimbus admin</title>
+    <link rel="stylesheet" href="/admin.css" />
     <style>
-      :root {
-        color-scheme: light dark;
-        font-family: system-ui, sans-serif;
-        background: #12151b;
-        color: #f2f4f8;
-      }
       body {
         box-sizing: border-box;
         max-width: 42rem;
         margin: 0 auto;
         padding: 2rem 1rem;
+        display: block;
       }
       h1 { margin-top: 0; }
       section {
@@ -23,7 +19,7 @@
         padding: 1rem;
         border: 1px solid #39414f;
         border-radius: 0.75rem;
-        background: #1b2029;
+        background: var(--bg);
       }
       label, select, input, button { font: inherit; }
       label { display: block; margin: 0.75rem 0 0.35rem; }
@@ -31,25 +27,27 @@
         box-sizing: border-box;
         width: 100%;
         padding: 0.65rem;
-        color: inherit;
-        background: #12151b;
-        border: 1px solid #596273;
+        color: var(--fg);
+        background: var(--bg);
+        border: 1px solid var(--muted);
         border-radius: 0.4rem;
       }
       button {
         margin: 0.5rem 0.5rem 0 0;
         padding: 0.65rem 0.9rem;
-        color: #101318;
-        background: #d7e3ff;
-        border: 0;
-        border-radius: 0.4rem;
+        color: var(--fg);
+        background: none;
+        border: 1px solid var(--muted);
+        border-radius: 0;
         cursor: pointer;
       }
-      button.danger { color: white; background: #b83d4b; }
+      button:hover { background: var(--fg); color: var(--bg); }
+      button.danger { color: #b33; }
+      button.danger:hover { color: var(--bg); background: #b33; }
       .times { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-      #notice { min-height: 1.5em; color: #c5d4ff; }
+      #notice { min-height: 1.5em; color: var(--muted); }
       #current { font-weight: 600; }
-      .muted { color: #b4bdcc; }
+      .muted { color: var(--muted); }
     </style>
   </head>
   <body>
@@ -61,9 +59,9 @@
       <h2 id="playback-title">Playback</h2>
       <label for="pattern">Pattern</label>
       <select id="pattern"></select>
-      <button id="play">Play pattern</button>
-      <button id="parade">Start parade</button>
-      <button id="blackout" class="danger">Blackout</button>
+      <button id="play" class="file-button">Play pattern</button>
+      <button id="parade" class="file-button">Start parade</button>
+      <button id="blackout" class="file-button danger">Blackout</button>
     </section>
 
     <section aria-labelledby="schedule-title">
@@ -74,7 +72,7 @@
           <div><label for="start">Start</label><input id="start" type="time" /></div>
           <div><label for="end">End</label><input id="end" type="time" /></div>
         </div>
-        <button type="submit">Save active hours</button>
+        <button type="submit" class="file-button">Save active hours</button>
       </form>
     </section>
 

@@ -36,6 +36,7 @@ from railway_client import poll_forever
 MAX_REQUEST_BYTES = 16_384
 REPORTS_FILE = Path(__file__).resolve().parent / "reports.txt"
 ADMIN_FILE = Path(__file__).resolve().parent / "admin.html"
+SURFACE_CSS_FILE = Path(__file__).resolve().parents[1] / "web/src/style.css"
 SCHEDULE_FILE = Path(__file__).resolve().parent / "admin-schedule.json"
 REPORTS_LOCK = threading.Lock()
 OPERATING_WINDOW_LOCK = threading.Lock()
@@ -184,16 +185,18 @@ def make_handler(api_token, is_enabled=lambda: True):
             return request
 
         def do_GET(self):
-            if self.path == "/admin":
+            if self.path in ("/admin", "/admin.css"):
                 if not self._local_only() or not self._authorized(challenge=True):
                     return
                 try:
-                    body = ADMIN_FILE.read_bytes()
+                    asset = ADMIN_FILE if self.path == "/admin" else SURFACE_CSS_FILE
+                    body = asset.read_bytes()
                 except OSError as error:
-                    self._json(500, {"error": f"could not read admin panel: {error}"})
+                    self._json(500, {"error": f"could not read admin asset: {error}"})
                     return
                 self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
+                content_type = "text/html; charset=utf-8" if self.path == "/admin" else "text/css; charset=utf-8"
+                self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
