@@ -52,7 +52,6 @@
       <h2 id="playback-title">Playback</h2>
       <label for="pattern">Pattern</label>
       <select id="pattern"></select>
-      <button id="play" class="file-button">Play pattern</button>
       <button id="parade" class="file-button">Start parade</button>
       <button id="blackout" class="file-button">Blackout</button>
     </section>
@@ -110,7 +109,7 @@
         }
       }
 
-      document.querySelector("#play").addEventListener("click", () =>
+      pattern.addEventListener("change", () =>
         action("/pattern", { example: pattern.value }),
       );
       document.querySelector("#parade").addEventListener("click", () => action("/parade"));
