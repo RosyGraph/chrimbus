@@ -33,33 +33,37 @@ export function parseGeometry(value: unknown): Geometry {
 
 const MAX_X = 800;
 const MAX_Y = 586;
-const LED_RADIUS = 5;
-
-function fillCirc(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  pixel: AnimationSchema["frames"][number][number],
-) {
-  const [r, g, b] = pixel;
-  ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-  ctx.beginPath();
-  ctx.arc(x, y, LED_RADIUS, 0, Math.PI * 2);
-  ctx.fill();
-}
 
 export function drawFrame(
   ctx: CanvasRenderingContext2D,
   frame: AnimationSchema["frames"][number],
   geometry: Geometry,
+  glow: boolean,
 ) {
+  // Leave room around the mapped display so edge lights bloom symmetrically.
+  const dx = (ctx.canvas.width - MAX_X) / 2;
+  const dy = (ctx.canvas.height - MAX_Y) / 2;
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   Object.values(geometry).forEach(([x, y], i) => {
-    const pixel = frame[i];
-    fillCirc(
-      ctx,
-      x * MAX_X + LED_RADIUS,
-      y * MAX_Y + LED_RADIUS,
-      pixel,
-    );
+    const [r, g, b] = frame[i];
+    const cx = x * MAX_X + dx;
+    const cy = y * MAX_Y + dy;
+    const color = `rgb(${r},${g},${b})`;
+    const intensity = Math.max(r, g, b) / 255;
+    if (glow && intensity > 0) {
+      const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, 37);
+      halo.addColorStop(0, color);
+      halo.addColorStop(0.13, color);
+      halo.addColorStop(0.17, `rgba(${r},${g},${b},.53)`);
+      halo.addColorStop(0.35, `rgba(${r},${g},${b},.21)`);
+      halo.addColorStop(0.65, `rgba(${r},${g},${b},.055)`);
+      halo.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = halo;
+      ctx.fillRect(cx - 37, cy - 37, 74, 74);
+      ctx.fillStyle = `rgba(255,255,255,${intensity * 0.6})`;
+    } else ctx.fillStyle = glow ? "#101524" : color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, glow ? 3.8 : 5, 0, Math.PI * 2);
+    ctx.fill();
   });
 }

@@ -4,6 +4,8 @@ export function play(fps: number, draw: () => void) {
   let requestId: number;
 
   function animate(time: number) {
+    // Queue first so a draw that ends playback can cancel the next tick.
+    requestId = requestAnimationFrame(animate);
     if (lastFrameTime === undefined) {
       lastFrameTime = time;
     }
@@ -12,7 +14,6 @@ export function play(fps: number, draw: () => void) {
       draw();
       lastFrameTime = time - (elapsed % frameDuration);
     }
-    requestId = requestAnimationFrame(animate);
   }
 
   requestId = requestAnimationFrame(animate);

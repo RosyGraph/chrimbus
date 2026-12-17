@@ -38,7 +38,7 @@ interface Page {
 }
 
 // A link can point to an older submission outside the loaded pages.
-function submission(id: number, claimed?: boolean): Entry {
+export function submission(id: number, claimed?: boolean): Entry {
   return {
     source: "shared",
     id,

@@ -1,6 +1,8 @@
+import { titleFor } from "./labels";
 import type { Entry } from "./library";
 
 const share = document.querySelector<HTMLButtonElement>("#share")!;
+const shareLabel = share.querySelector("span")!;
 const link = document.querySelector<HTMLInputElement>("#link")!;
 const label = typeof navigator.share === "function" ? "Share" : "Copy link";
 let resetLabel: number | undefined;
@@ -13,10 +15,10 @@ export function updateShare(entry: Entry) {
 
   clearTimeout(resetLabel);
   share.hidden = entry.source === "local";
-  share.textContent = label;
+  shareLabel.textContent = label;
   link.hidden = true;
   link.value = share.hidden ? "" : url.href;
-  document.title = share.hidden ? "Chrimbus" : `${entry.name} · Chrimbus`;
+  document.title = share.hidden ? "Chrimbus" : `${titleFor(entry)} · Chrimbus`;
 
   // Keep unrelated parameters in the address bar but out of the shared URL.
   const page = new URL(location.href);
@@ -42,9 +44,12 @@ share.onclick = async () => {
   try {
     await navigator.clipboard.writeText(url);
     if (link.value !== url) return;
-    share.textContent = "Copied!";
+    shareLabel.textContent = "Copied!";
     clearTimeout(resetLabel);
-    resetLabel = window.setTimeout(() => (share.textContent = label), 2000);
+    resetLabel = window.setTimeout(
+      () => (shareLabel.textContent = label),
+      2000,
+    );
   } catch {
     // Clipboard access may be blocked or unavailable on a local HTTP host.
     if (link.value !== url) return;
