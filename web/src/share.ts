@@ -6,6 +6,13 @@ const shareLabel = share.querySelector("span")!;
 const link = document.querySelector<HTMLInputElement>("#link")!;
 const label = typeof navigator.share === "function" ? "Share" : "Copy link";
 let resetLabel: number | undefined;
+function setLabel(copied = false) {
+  shareLabel.textContent = copied ? "Copied!" : label;
+  share.title = shareLabel.textContent;
+  share
+    .querySelector("use")!
+    .setAttribute("href", copied ? "#icon-check" : "#icon-link");
+}
 
 export function updateShare(entry: Entry) {
   const url = new URL(location.origin + location.pathname);
@@ -15,7 +22,7 @@ export function updateShare(entry: Entry) {
 
   clearTimeout(resetLabel);
   share.hidden = entry.source === "local";
-  shareLabel.textContent = label;
+  setLabel();
   link.hidden = true;
   link.value = share.hidden ? "" : url.href;
   document.title = share.hidden ? "Chrimbus" : `${titleFor(entry)} · Chrimbus`;
@@ -44,12 +51,9 @@ share.onclick = async () => {
   try {
     await navigator.clipboard.writeText(url);
     if (link.value !== url) return;
-    shareLabel.textContent = "Copied!";
+    setLabel(true);
     clearTimeout(resetLabel);
-    resetLabel = window.setTimeout(
-      () => (shareLabel.textContent = label),
-      2000,
-    );
+    resetLabel = window.setTimeout(() => setLabel(), 2000);
   } catch {
     // Clipboard access may be blocked or unavailable on a local HTTP host.
     if (link.value !== url) return;
