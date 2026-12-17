@@ -36,3 +36,5 @@ vite.config.ts.timestamp-*
 .vite/
 
 chrimbus.db
+pi/admin-schedule.json
+pi/admin-schedule.json.tmp

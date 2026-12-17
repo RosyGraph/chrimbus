@@ -26,6 +26,14 @@ CHRIMBUS_PI_STOP_TIME=22:00
 Base URL: `http://<pi-host>:8765`. All endpoints require
 `Authorization: Bearer <CHRIMBUS_PI_API_KEY>`.
 
+Open `http://<pi-host>:8765/admin` from the local network for the WLAN admin
+panel. The browser asks for HTTP Basic credentials: username `chrimbus`, and
+the `CHRIMBUS_PI_API_KEY` as the password. The panel can select and start a
+pattern, black out the display, run the parade, and set active hours in the
+Pi's local timezone. Leave both schedule fields blank to run all day. Saved
+hours persist in `pi/admin-schedule.json` and take precedence over the
+environment schedule; remove that file to return to the environment values.
+
 - `POST /pattern` — JSON body: `{"example":"twink","brightness":0.6}`.
   Example names match case-insensitive substrings; exact names take priority.
   Unknown names return `404`; ambiguous names return `409` with matches.
@@ -49,6 +57,10 @@ Base URL: `http://<pi-host>:8765`. All endpoints require
   `pi/reports.txt`, then returns both values. The file is created when the
   first report is submitted.
 - `GET /status` — returns `{"status":"idle|queued|playing|diagnostic|stopping", "current": ...}`.
+- `GET /examples` — lists local example names for the admin panel (local network only).
+- `GET /schedule` and `POST /schedule` — read or save active hours as
+  `{"start":"HH:MM","end":"HH:MM"}`; both fields may be empty for all-day
+  playback. These admin endpoints are local-network only.
 
 Example:
 

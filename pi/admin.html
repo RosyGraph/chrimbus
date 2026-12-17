@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chrimbus admin</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, sans-serif;
+        background: #12151b;
+        color: #f2f4f8;
+      }
+      body {
+        box-sizing: border-box;
+        max-width: 42rem;
+        margin: 0 auto;
+        padding: 2rem 1rem;
+      }
+      h1 { margin-top: 0; }
+      section {
+        margin: 1rem 0;
+        padding: 1rem;
+        border: 1px solid #39414f;
+        border-radius: 0.75rem;
+        background: #1b2029;
+      }
+      label, select, input, button { font: inherit; }
+      label { display: block; margin: 0.75rem 0 0.35rem; }
+      select, input[type="time"] {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 0.65rem;
+        color: inherit;
+        background: #12151b;
+        border: 1px solid #596273;
+        border-radius: 0.4rem;
+      }
+      button {
+        margin: 0.5rem 0.5rem 0 0;
+        padding: 0.65rem 0.9rem;
+        color: #101318;
+        background: #d7e3ff;
+        border: 0;
+        border-radius: 0.4rem;
+        cursor: pointer;
+      }
+      button.danger { color: white; background: #b83d4b; }
+      .times { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+      #notice { min-height: 1.5em; color: #c5d4ff; }
+      #current { font-weight: 600; }
+      .muted { color: #b4bdcc; }
+    </style>
+  </head>
+  <body>
+    <h1>Chrimbus admin</h1>
+    <p id="current" aria-live="polite">Connecting to the Pi…</p>
+    <p id="notice" role="status" aria-live="polite"></p>
+
+    <section aria-labelledby="playback-title">
+      <h2 id="playback-title">Playback</h2>
+      <label for="pattern">Pattern</label>
+      <select id="pattern"></select>
+      <button id="play">Play pattern</button>
+      <button id="parade">Start parade</button>
+      <button id="blackout" class="danger">Blackout</button>
+    </section>
+
+    <section aria-labelledby="schedule-title">
+      <h2 id="schedule-title">Active hours</h2>
+      <p class="muted">Times use the Pi’s local timezone. Leave both blank to run all day.</p>
+      <form id="schedule-form">
+        <div class="times">
+          <div><label for="start">Start</label><input id="start" type="time" /></div>
+          <div><label for="end">End</label><input id="end" type="time" /></div>
+        </div>
+        <button type="submit">Save active hours</button>
+      </form>
+    </section>
+
+    <script>
+      const current = document.querySelector("#current");
+      const notice = document.querySelector("#notice");
+      const pattern = document.querySelector("#pattern");
+
+      async function api(path, options = {}) {
+        const response = await fetch(path, {
+          ...options,
+          credentials: "same-origin",
+          headers: {
+            ...(options.body ? { "Content-Type": "application/json" } : {}),
+            ...options.headers,
+          },
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+        return payload;
+      }
+
+      async function refreshStatus() {
+        try {
+          const state = await api("/status");
+          current.textContent = `Status: ${state.status}${state.current ? ` · ${state.current}` : ""}`;
+        } catch (error) {
+          current.textContent = error.message;
+        }
+      }
+
+      async function action(path, body) {
+        try {
+          const result = await api(path, {
+            method: "POST",
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          });
+          notice.textContent = result.status ? `Request accepted: ${result.status}` : "Saved.";
+          await refreshStatus();
+        } catch (error) {
+          notice.textContent = error.message;
+        }
+      }
+
+      document.querySelector("#play").addEventListener("click", () =>
+        action("/pattern", { example: pattern.value }),
+      );
+      document.querySelector("#parade").addEventListener("click", () => action("/parade"));
+      document.querySelector("#blackout").addEventListener("click", () => action("/stop"));
+      document.querySelector("#schedule-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        action("/schedule", {
+          start: document.querySelector("#start").value,
+          end: document.querySelector("#end").value,
+        });
+      });
+
+      async function initialize() {
+        try {
+          const [{ examples }, schedule] = await Promise.all([
+            api("/examples"),
+            api("/schedule"),
+          ]);
+          for (const name of examples) {
+            const option = document.createElement("option");
+            option.value = name;
+            option.textContent = name;
+            pattern.append(option);
+          }
+          document.querySelector("#start").value = schedule.start;
+          document.querySelector("#end").value = schedule.end;
+        } catch (error) {
+          notice.textContent = error.message;
+        }
+        await refreshStatus();
+        window.setInterval(refreshStatus, 3000);
+      }
+
+      initialize();
+    </script>
+  </body>
+</html>
