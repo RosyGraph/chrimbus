@@ -38,6 +38,15 @@
       }
       select:focus-visible, input:focus-visible { outline: 1px solid var(--muted); }
       .times { display: grid; gap: 0.5rem; }
+      .time-row { display: grid; grid-template-columns: 5rem 1fr; align-items: center; }
+      .time-row label { margin: 0; }
+      button.file-button {
+        display: block;
+        margin: 0;
+        padding: 0.5rem 0;
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
       #notice { min-height: 1.5em; color: var(--muted); }
       #current { font-weight: 600; }
       .muted { color: var(--muted); }
@@ -61,8 +70,8 @@
       <p class="muted">Times use the Pi’s local timezone. Leave both blank to run all day.</p>
       <form id="schedule-form">
         <div class="times">
-          <div><label for="start">Start</label><input id="start" type="time" /></div>
-          <div><label for="end">End</label><input id="end" type="time" /></div>
+          <div class="time-row"><label for="start">Start</label><input id="start" type="time" /></div>
+          <div class="time-row"><label for="end">End</label><input id="end" type="time" /></div>
         </div>
         <button type="submit" class="file-button">Save active hours</button>
       </form>
