@@ -1,6 +1,13 @@
+<head>
+  <link rel="stylesheet" href="%BASE_URL%src/style.css" />
+</head>
 <body>
   <p id="examples"></p>
-  <canvas id="display" width="800" height="586"></canvas>
+  <canvas id="display" width="810" height="596"></canvas>
+  <p class="geometry-info">
+    The <a href="%BASE_URL%geometry.json">geometry JSON</a> maps each LED index to its
+    normalized position in the display.
+  </p>
   <input
     id="animation-upload"
     type="file"
@@ -9,5 +16,5 @@
   />
   <label for="animation-upload" class="upload-button"> upload animation </label>
   <p id="error" role="alert"></p>
-  <script type="module" src="/src/main.ts"></script>
+  <script type="module" src="%BASE_URL%src/main.ts"></script>
 </body>
