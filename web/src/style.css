@@ -196,7 +196,7 @@ section {
     #060918 54%,
     #040711 100%
   );
-  height: clamp(340px, 100svh - var(--head) - 265px, 570px);
+  height: clamp(340px, 100svh - var(--head) - 221px, 590px);
   min-height: 0;
 }
 .stage-tools {
@@ -269,14 +269,40 @@ canvas {
   padding: 21px 26px 20px;
 }
 .now-playing,
-.scrub,
 .controls {
   display: flex;
   align-items: center;
 }
 .now-playing {
-  justify-content: space-between;
-  gap: 16px;
+  gap: 15px;
+}
+.details {
+  flex: 1;
+  min-width: 0;
+}
+#active-icon {
+  width: 52px;
+  height: 52px;
+  position: relative;
+  border-radius: 12px;
+}
+#active-icon::before {
+  width: 40px;
+  height: 40px;
+  background-size: auto 40px;
+  background-position: calc(var(--tile) * -40px) 0;
+}
+#active-icon svg {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  background: #303c56;
+  color: var(--ink);
+  width: 20px;
+  height: 20px;
+  padding: 3px;
+  border-radius: 50%;
+  border: 1px solid #586582;
 }
 h2 {
   font-size: 21px;
@@ -317,86 +343,55 @@ h2 {
   background: #0c1122;
   border-radius: 8px;
 }
-.scrub {
-  gap: 14px;
-  margin: 12px 0 7px;
-  color: #c7d0eb;
-  font: 13px var(--mono);
-  font-variant-numeric: tabular-nums;
-}
-#clock {
-  color: var(--mint);
-}
-#frame {
-  --progress: 0%;
-  appearance: none;
-  display: block;
-  min-width: 0;
-  flex: 1;
-  height: 30px;
-  cursor: pointer;
-  background: linear-gradient(
-      to right,
-      var(--mint) var(--progress),
-      #38415d var(--progress)
-    )
-    no-repeat center/100% 4px;
-  border-radius: 3px;
-}
-#frame::-webkit-slider-thumb {
-  appearance: none;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--mint);
-  box-shadow: 0 0 9px #57f2bf42;
-}
-#frame::-moz-range-thumb {
-  border: none;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--mint);
-}
 .controls {
-  justify-content: center;
-  gap: 18px;
+  gap: 9px;
+  margin-top: 17px;
 }
 .controls button {
-  width: 44px;
+  min-width: 44px;
   height: 44px;
-  border-radius: 50%;
-  color: #ecf1ff;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: #1d263e;
 }
 .controls svg {
-  width: 23px;
-  height: 23px;
+  width: 19px;
+  height: 19px;
 }
-#shuffle,
-#repeat {
-  color: var(--muted);
+#toggle {
+  border-radius: 50%;
+  background: #303b58;
+  border-color: #45516f;
 }
-#shuffle svg,
-#repeat svg {
-  width: 20px;
-  height: 20px;
+#toggle svg {
+  width: 22px;
+  height: 22px;
 }
-#repeat[aria-pressed="true"] {
+#jump {
+  padding: 0 13px;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+#jump svg {
   color: var(--mint);
+}
+#shuffle {
+  margin-left: auto;
+  color: #c3cde4;
 }
 #previous svg {
   transform: rotate(180deg);
 }
-#toggle {
-  width: 54px;
-  height: 54px;
+#next {
+  padding: 0 18px;
   background: var(--mint);
+  border-color: transparent;
   color: #082126;
-  box-shadow: 0 3px 17px #52ffc433;
+  font-weight: 700;
 }
-#toggle svg {
-  width: 26px;
-  height: 26px;
+#next svg {
+  width: 18px;
 }
 .expanded {
   overflow: hidden;
@@ -555,7 +550,7 @@ kbd {
   font-weight: 550;
   letter-spacing: -0.01em;
   min-height: 60px;
-  padding: 8px 2px 8px 9px;
+  padding: 8px 2px 8px 13px;
 }
 .info {
   min-width: 0;
@@ -591,6 +586,86 @@ small:not(:empty) {
   background: #173438;
   border-color: #235550;
   color: var(--mint);
+}
+.row > .cover {
+  margin-left: 9px;
+}
+.cover:hover {
+  box-shadow: inset 0 0 0 1px var(--mint);
+}
+#picker {
+  color: var(--ink);
+  padding: 0;
+  border: 1px solid #35415d;
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: 0 24px 100px #02051899;
+  width: min(430px, calc(100% - 24px));
+}
+#picker::backdrop {
+  background: #040714bd;
+  backdrop-filter: blur(5px);
+}
+#picker form {
+  padding: 22px;
+}
+.picker-heading,
+.picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.picker-heading button {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  background: #222c45;
+}
+#icon-target {
+  color: var(--muted);
+  margin-top: 5px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  margin: 22px 0;
+}
+.choices .cover {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+.choices .cover[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--mint);
+}
+.picker-footer {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#reset-icon {
+  color: var(--mint);
+  height: 38px;
+}
+@media (max-width: 415px) {
+  #picker form {
+    padding: 16px;
+  }
+  .choices {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 9px;
+  }
+  .choices .cover {
+    max-height: 58px;
+  }
+  .picker-footer {
+    font-size: 11px;
+  }
 }
 .cover {
   display: grid;
@@ -697,11 +772,12 @@ footer svg {
 }
 @media (hover: hover) {
   #open:hover,
-  #toggle:hover {
+  #next:hover:not(:disabled) {
     background: #8dffd9;
   }
   #share:hover,
   .controls button:hover:not(:disabled),
+  #toggle:hover,
   #expand:hover {
     background-color: #2b3552;
   }
@@ -766,7 +842,7 @@ footer svg {
     font-size: 12px;
   }
   .stage {
-    height: clamp(340px, 100svh - var(--head) - 260px, 435px);
+    height: clamp(340px, 100svh - var(--head) - 212px, 473px);
   }
   .screen {
     inset: 40px 0 0;
@@ -895,17 +971,28 @@ footer svg {
     height: 38px;
     gap: 6px;
   }
-  .scrub {
-    gap: 10px;
-    font-size: 12px;
-    margin: 7px 0 3px;
+  .now-playing {
+    gap: 11px;
+  }
+  #active-icon {
+    width: 43px;
+    height: 43px;
+  }
+  #active-icon::before {
+    width: 32px;
+    height: 32px;
+    background-size: auto 32px;
+    background-position: calc(var(--tile) * -32px) 0;
   }
   .controls {
-    gap: 10px;
+    gap: 6px;
+    margin-top: 15px;
   }
-  #toggle {
-    width: 48px;
-    height: 48px;
+  #jump {
+    padding-inline: 9px;
+  }
+  #next {
+    padding-inline: 12px;
   }
   .shelf {
     padding: 17px 16px 0;
@@ -961,6 +1048,17 @@ footer svg {
   }
   .controls {
     gap: 4px;
+  }
+  .controls button {
+    min-width: 40px;
+  }
+  #next,
+  #jump {
+    padding-inline: 7px;
+    gap: 3px;
+  }
+  #playing {
+    font-size: 17px;
   }
   .now-playing {
     gap: 8px;

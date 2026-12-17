@@ -25,35 +25,3 @@ export function titleFor(entry: Entry) {
       .replace(/\b\w/g, (letter) => letter.toUpperCase())
   );
 }
-
-// Each cell in covers.webp is a 20px illustration. New animations get a
-// default tile until they match a category, without fetching their frames.
-const covers: [RegExp, number, string][] = [
-  [/twinkly/, 0, "ice"],
-  [/candy/, 1, "rose"],
-  [/tree/, 2, "pine"],
-  [/gamer/, 11, "violet"],
-  [/rainbow/, 3, "violet"],
-  [/star/, 4, "gold"],
-  [/gentle/, 5, "ice"],
-  [/matrix/, 7, "pine"],
-  [/magi|white/, 8, "violet"],
-  [/nye|random|carnival/, 9, "rose"],
-  [/chrimbus/, 10, "pine"],
-  [/rule|ca$/, 13, "violet"],
-  [/meteor/, 14, "violet"],
-  [/circle|dvd|pinwheel|radial/, 15, "violet"],
-  [/chase|wave/, 16, "ice"],
-  [/brazil|mexico/, 17, "pine"],
-  [/snake/, 18, "pine"],
-  [/red|strobe/, 19, "rose"],
-  [/snow/, 22, "ice"],
-  [/gradient/, 23, "rose"],
-];
-
-export function coverFor(entry: Entry): [number, string] {
-  if (entry.source === "local") return [20, "ice"];
-  if (entry.source === "shared") return [21, "pine"];
-  const match = covers.find(([pattern]) => pattern.test(entry.name));
-  return match ? [match[1], match[2]] : [12, "violet"];
-}

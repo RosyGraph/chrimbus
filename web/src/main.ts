@@ -9,7 +9,8 @@ import {
   type Entry,
 } from "./library";
 import { updateShare } from "./share";
-import { coverFor, titleFor } from "./labels";
+import { titleFor } from "./labels";
+import { bindCover } from "./covers";
 import { favorites, isFavorite, toggleFavorite } from "./favorites";
 
 const button = (id: string) =>
@@ -24,12 +25,10 @@ const toggle = button("toggle");
 const previous = button("previous");
 const next = button("next");
 const shuffle = button("shuffle");
-const repeat = button("repeat");
+const jump = button("jump");
+const activeIcon = button("active-icon");
 const expand = button("expand");
 const glow = button("glow");
-const frame = document.querySelector<HTMLInputElement>("#frame")!;
-const clock = document.querySelector<HTMLElement>("#clock")!;
-const duration = document.querySelector<HTMLElement>("#duration")!;
 const search = document.querySelector<HTMLInputElement>("#search")!;
 const list = document.querySelector<HTMLElement>("#examples")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
@@ -51,6 +50,7 @@ const featured = [
   "v0-tree",
   "v0-rainbow_wave",
   "gentle-snowfall",
+  "v0-snow_accumulate",
   "v0-04_star",
   "v0-matrix_rain",
   "gamer-rainbow",
@@ -79,14 +79,6 @@ let before: number | undefined;
 let pageError = "";
 let stop = () => {};
 let redraw = () => {};
-
-function time(seconds: number) {
-  return (
-    Math.floor(seconds / 60) +
-    ":" +
-    String(Math.floor(seconds % 60)).padStart(2, "0")
-  );
-}
 
 async function geometryForDisplay() {
   const response = await fetch(`${import.meta.env.BASE_URL}geometry.json`);
@@ -117,7 +109,7 @@ function icon(
 function setPlaying(playing: boolean) {
   icon(toggle, playing ? "pause" : "play", playing ? "Pause" : "Play", "Space");
   document.body.classList.toggle("playing", playing);
-  status.textContent = playing ? "Preview" : "Paused";
+  status.textContent = playing ? "Looping" : "Paused";
 }
 
 async function select(entry: Entry) {
@@ -139,54 +131,30 @@ async function select(entry: Entry) {
     current = entry;
     title.textContent = titleFor(entry);
     title.title = entry.name;
-    stats.textContent = `${frames[0].length} LEDs  ·  ${fps} fps  ·  ${frames.length.toLocaleString()} ${frames.length === 1 ? "frame" : "frames"}`;
-    duration.textContent = time(frames.length / fps);
-    frame.max = String(frames.length - 1);
-    frame.disabled = toggle.disabled = false;
+    stats.textContent = `${frames[0].length} LEDs  ·  ${fps} fps`;
+    activeIcon.hidden = false;
+    bindCover(activeIcon, entry, refreshIcons);
+    jump.disabled = toggle.disabled = false;
     let index = 0;
-    redraw = () => {
+    redraw = () =>
       drawFrame(ctx, frames[index], map, glow.ariaPressed === "true");
-      frame.value = String(index);
-      frame.style.setProperty(
-        "--progress",
-        `${(100 * index) / Math.max(frames.length - 1, 1)}%`,
-      );
-      clock.textContent = time(index / fps);
-      frame.setAttribute(
-        "aria-valuetext",
-        `${clock.textContent} of ${duration.textContent}`,
-      );
-    };
+    function advance(steps: number) {
+      index = (index + steps) % frames.length;
+      redraw();
+    }
     let paused = false;
     function resume() {
-      paused = false;
       setPlaying(true);
-      stop = play(fps, () => {
-        if (index === frames.length - 1 && repeat.ariaPressed !== "true") {
-          pause();
-          return;
-        }
-        index = (index + 1) % frames.length;
-        redraw();
-      });
-    }
-    function pause() {
-      paused = true;
-      stop();
-      setPlaying(false);
+      stop = play(fps, () => advance(1));
     }
     toggle.onclick = () => {
-      if (!paused) return pause();
-      if (index === frames.length - 1) {
-        index = 0;
-        redraw();
-      }
-      resume();
+      paused = !paused;
+      if (paused) {
+        stop();
+        setPlaying(false);
+      } else resume();
     };
-    frame.oninput = () => {
-      index = frame.valueAsNumber;
-      redraw();
-    };
+    jump.onclick = () => advance(10 * fps);
     redraw();
     resume();
     updateShare(entry);
@@ -217,6 +185,18 @@ function matchesQuery(entry: Entry, query: string) {
     normalize(entry.name).includes(normalize(query)) ||
     normalize(titleFor(entry)).includes(normalize(query))
   );
+}
+
+// Keep the library and the larger icon in sync without reloading the show.
+function refreshIcons() {
+  if (current) bindCover(activeIcon, current, refreshIcons);
+  for (const [entry, control] of buttons) {
+    bindCover(
+      control.parentElement!.querySelector<HTMLButtonElement>(".cover")!,
+      entry,
+      refreshIcons,
+    );
+  }
 }
 
 function renderList() {
@@ -256,10 +236,11 @@ function renderList() {
         document.querySelector("#player")!.scrollIntoView({ block: "start" });
       }
     };
-    const cover = selectButton.querySelector<HTMLElement>(".cover")!;
-    const [tile, tint] = coverFor(entry);
-    cover.style.setProperty("--tile", String(tile));
-    cover.classList.add(tint);
+    bindCover(
+      item.querySelector<HTMLButtonElement>(".cover")!,
+      entry,
+      refreshIcons,
+    );
     const heart = item.querySelector<HTMLButtonElement>(".heart")!;
     heart.setAttribute("aria-label", `Favorite ${name}`);
     function syncHeart() {
@@ -388,9 +369,6 @@ upload.onchange = () => {
 next.onclick = () => skip(1);
 previous.onclick = () => skip(-1);
 shuffle.onclick = () => skip(0);
-repeat.onclick = () => {
-  repeat.ariaPressed = String(repeat.ariaPressed !== "true");
-};
 glow.onclick = () => {
   glow.ariaPressed = String(glow.ariaPressed !== "true");
   redraw();
@@ -415,11 +393,16 @@ document.addEventListener("keydown", (event) => {
     event.altKey ||
     event.ctrlKey ||
     event.metaKey ||
-    (event.target instanceof HTMLInputElement && event.target !== frame)
+    event.target instanceof HTMLInputElement ||
+    document.querySelector("dialog[open]")
   )
     return;
   if (event.key === "Escape" && document.body.classList.contains("expanded"))
     expand.click();
+  if (event.key === "ArrowRight" && !jump.disabled) {
+    event.preventDefault();
+    jump.click();
+  }
   if (event.key === "f" && !event.repeat) expand.click();
   if (event.key === "/" && !document.body.classList.contains("expanded")) {
     event.preventDefault();
