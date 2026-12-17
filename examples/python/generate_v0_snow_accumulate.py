@@ -1,16 +1,17 @@
 """Generate the v0 snow_accumulate animation as a current-format JSON example."""
 
-from generate_v0_example import generate_example
-
-import time
 import random
+import time
+from functools import partial
+
+from generate_v0_example import FPS, generate_example
 from constants import TIME_LIMIT, MAX_COLOR_VAL
 from led_matrix import LEDMatrix
 from with_neopixel import with_neopixel
 
 
 @with_neopixel
-def snow_accumulate(pixels, time_limit=TIME_LIMIT):
+def snow_accumulate(pixels, time_limit=TIME_LIMIT, *, one_cycle=False):
     matrix = LEDMatrix(pixels=pixels)
 
     # Initialize all LEDs to off
@@ -120,8 +121,13 @@ def snow_accumulate(pixels, time_limit=TIME_LIMIT):
         pixels.show()
         time.sleep(dt)
 
-        # Clear accumulated if it gets too full (optional safety)
         if len(accumulated_leds) > len(matrix.mapping) * 0.9:
+            if one_cycle:
+                # Capture the full bank before wrapping to the initial clear frame.
+                # The sampler can otherwise miss this last 5 ms update.
+                time.sleep(1 / FPS)
+                pixels.show()
+                return
             accumulated_leds.clear()
 
         elapsed = time.time() - start
@@ -159,4 +165,9 @@ def find_settle_idx(matrix, accumulated_leds, flake_x, y_impact):
 
 
 if __name__ == "__main__":
-    generate_example(snow_accumulate, "snow_accumulate", capture_mode="show")
+    # Let accumulation determine the loop boundary instead of the default sample length.
+    generate_example(
+        partial(snow_accumulate, one_cycle=True),
+        "snow_accumulate",
+        duration=TIME_LIMIT,
+    )
