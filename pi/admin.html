@@ -36,6 +36,8 @@
         border: 0;
         font: inherit;
       }
+      input[type="range"] { display: block; width: 100%; accent-color: var(--fg); }
+      button:disabled { opacity: 0.45; cursor: not-allowed; }
       select:focus-visible, input:focus-visible { outline: 1px solid var(--muted); }
       .times { display: grid; gap: 0.5rem; }
       .time-row { display: grid; grid-template-columns: 5rem 1fr; align-items: center; }
@@ -61,7 +63,10 @@
       <h2 id="playback-title">Playback</h2>
       <label for="pattern">Pattern</label>
       <select id="pattern"></select>
+      <label for="brightness">Brightness <output id="brightness-value">60%</output></label>
+      <input id="brightness" type="range" min="0" max="1" step="0.05" value="0.6" />
       <button id="parade" class="file-button">Start parade</button>
+      <button id="skip" class="file-button" disabled>Skip current animation</button>
       <button id="blackout" class="file-button">Blackout</button>
     </section>
 
@@ -81,6 +86,10 @@
       const current = document.querySelector("#current");
       const notice = document.querySelector("#notice");
       const pattern = document.querySelector("#pattern");
+      const brightness = document.querySelector("#brightness");
+      const brightnessValue = document.querySelector("#brightness-value");
+      const skip = document.querySelector("#skip");
+      let lastState;
 
       async function api(path, options = {}) {
         const response = await fetch(path, {
@@ -99,7 +108,9 @@
       async function refreshStatus() {
         try {
           const state = await api("/status");
+          lastState = state;
           current.textContent = `Status: ${state.status}${state.current ? ` · ${state.current}` : ""}`;
+          skip.disabled = state.status !== "playing" || !["parade", "remote"].includes(state.mode);
         } catch (error) {
           current.textContent = error.message;
         }
@@ -119,9 +130,22 @@
       }
 
       pattern.addEventListener("change", () =>
-        action("/pattern", { example: pattern.value }),
+        action("/pattern", { example: pattern.value, brightness: Number(brightness.value) }),
       );
+      brightness.addEventListener("input", () => {
+        brightnessValue.value = `${Math.round(Number(brightness.value) * 100)}%`;
+      });
+      brightness.addEventListener("change", () => {
+        if (
+          lastState?.mode === "pattern" &&
+          lastState.current === pattern.value &&
+          ["queued", "playing"].includes(lastState.status)
+        ) {
+          action("/pattern", { example: pattern.value, brightness: Number(brightness.value) });
+        }
+      });
       document.querySelector("#parade").addEventListener("click", () => action("/parade"));
+      skip.addEventListener("click", () => action("/skip"));
       document.querySelector("#blackout").addEventListener("click", () => action("/stop"));
       document.querySelector("#schedule-form").addEventListener("submit", (event) => {
         event.preventDefault();

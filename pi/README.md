@@ -56,7 +56,7 @@ environment schedule; remove that file to return to the environment values.
 - `POST /report` — records the current example and UTC timestamp in
   `pi/reports.txt`, then returns both values. The file is created when the
   first report is submitted.
-- `GET /status` — returns `{"status":"idle|queued|playing|diagnostic|stopping", "current": ...}`.
+- `GET /status` — returns playback `status`, `current` example, and `mode` (`pattern`, `fallback`, `remote`, `parade`, `diagnostic`, or null).
 - `GET /examples` — lists local example names for the admin panel (local network only).
 - `GET /schedule` and `POST /schedule` — read or save active hours as
   `{"start":"HH:MM","end":"HH:MM"}`; both fields may be empty for all-day

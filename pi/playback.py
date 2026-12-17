@@ -192,7 +192,11 @@ def request_skip():
 
 def get_status():
     with STATE_LOCK:
-        return {"status": STATE["status"], "current": STATE["current"]}
+        return {
+            "status": STATE["status"],
+            "current": STATE["current"],
+            "mode": STATE["mode"],
+        }
 
 
 def is_idle_or_fallback(is_enabled):
