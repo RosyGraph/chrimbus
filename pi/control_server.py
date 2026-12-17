@@ -1,148 +1,57 @@
 """Authenticated HTTP control for a single, LED-owning playback worker."""
 
+import base64
+import binascii
 import hmac
+import ipaddress
 import json
 import os
-import queue
 import re
 import signal
 import threading
-import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import board
-import neopixel
-
-from diagnostic import play_pixel_test
-from play_animation import PIXEL_BRIGHTNESS, PIXEL_COUNT, validate_animation
+from play_animation import PIXEL_BRIGHTNESS, validate_animation
+from playback import (
+    EXAMPLES_DIR,
+    enqueue_diagnostic,
+    enqueue_fallback,
+    enqueue_parade,
+    enqueue_pattern,
+    enqueue_remote_pattern,
+    get_status,
+    is_idle_or_fallback,
+    list_parade_examples,
+    playback_worker,
+    request_skip,
+    request_stop,
+    resume_fallback,
+    shutdown_playback,
+)
 from railway_client import poll_forever
 
 
 MAX_REQUEST_BYTES = 16_384
-EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "web/src/examples"
 REPORTS_FILE = Path(__file__).resolve().parent / "reports.txt"
-FALLBACK_EXAMPLE = "v0-twinkly_snow"
-PLAYBACK_SHUTDOWN = object()
-COMMANDS = queue.Queue(maxsize=1)
-COMMAND_LOCK = threading.Lock()
-STATE_LOCK = threading.Lock()
+ADMIN_FILE = Path(__file__).resolve().parent / "admin.html"
+SURFACE_CSS_FILE = Path(__file__).resolve().parents[1] / "web/src/style.css"
+SCHEDULE_FILE = Path(__file__).resolve().parent / "admin-schedule.json"
 REPORTS_LOCK = threading.Lock()
-FALLBACK_SUPPRESSED = False
-STATE = {
-    "status": "idle",
-    "current": None,
-    "stop_event": None,
-    "mode": None,
-    "skip_generation": 0,
-}
-
-
-def request_stop():
-    global FALLBACK_SUPPRESSED
-    with COMMAND_LOCK:
-        try:
-            COMMANDS.get_nowait()
-        except queue.Empty:
-            pass
-        with STATE_LOCK:
-            FALLBACK_SUPPRESSED = True
-            event = STATE["stop_event"]
-            was_queued = STATE["status"] == "queued"
-            if event is not None:
-                event.set()
-            if event is None or was_queued:
-                STATE.update(status="idle", current=None, stop_event=None, mode=None)
-            else:
-                STATE["status"] = "stopping"
-            return STATE["status"]
-
-
-def enqueue_pattern(name, fps, frames, brightness):
-    global FALLBACK_SUPPRESSED
-    with COMMAND_LOCK:
-        stop_event = threading.Event()
-        with STATE_LOCK:
-            event = STATE["stop_event"]
-            if event is not None:
-                event.set()
-        try:
-            COMMANDS.get_nowait()
-        except queue.Empty:
-            pass
-        COMMANDS.put_nowait(("pattern", name, fps, frames, brightness, stop_event))
-        with STATE_LOCK:
-            FALLBACK_SUPPRESSED = False
-            STATE.update(status="queued", current=name, stop_event=stop_event, mode="pattern")
-
-
-def enqueue_remote_pattern(fps, frames, is_enabled=lambda: True):
-    global FALLBACK_SUPPRESSED
-    with COMMAND_LOCK:
-        with STATE_LOCK:
-            if not is_enabled():
-                return
-            fallback_playing = STATE["mode"] == "fallback" and STATE["status"] in ("queued", "playing")
-            if STATE["status"] != "idle" and not fallback_playing:
-                return
-            if STATE["mode"] == "fallback":
-                event = STATE["stop_event"]
-                if event is not None:
-                    event.set()
-                try:
-                    COMMANDS.get_nowait()
-                except queue.Empty:
-                    pass
-            stop_event = threading.Event()
-            try:
-                COMMANDS.put_nowait(
-                    ("remote_pattern", "railway", fps, frames, PIXEL_BRIGHTNESS, stop_event)
-                )
-            except queue.Full:
-                return
-            FALLBACK_SUPPRESSED = False
-            STATE.update(status="queued", current="railway", stop_event=stop_event, mode="remote")
-
-
-def enqueue_fallback(is_enabled=lambda: True):
-    with COMMAND_LOCK:
-        with STATE_LOCK:
-            if FALLBACK_SUPPRESSED or not is_enabled() or STATE["status"] != "idle":
-                return
-            example_path = EXAMPLES_DIR / f"{FALLBACK_EXAMPLE}.json"
-            try:
-                with example_path.open(encoding="utf-8") as animation_file:
-                    animation = json.load(animation_file)
-                fps, frames = validate_animation(animation)
-            except (OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
-                print(f"Could not load fallback animation {example_path.name}: {error}", flush=True)
-                return
-            stop_event = threading.Event()
-            try:
-                COMMANDS.put_nowait(
-                    ("fallback", FALLBACK_EXAMPLE, fps, frames, PIXEL_BRIGHTNESS, stop_event)
-                )
-            except queue.Full:
-                return
-            STATE.update(
-                status="queued",
-                current=FALLBACK_EXAMPLE,
-                stop_event=stop_event,
-                mode="fallback",
-            )
-
-
-def resume_fallback(is_enabled=lambda: True):
-    global FALLBACK_SUPPRESSED
-    with STATE_LOCK:
-        FALLBACK_SUPPRESSED = False
-    enqueue_fallback(is_enabled)
+OPERATING_WINDOW_LOCK = threading.Lock()
+OPERATING_WINDOW = None
 
 
 def operating_window_from_env():
     start_value = os.environ.get("CHRIMBUS_PI_START_TIME", "").strip()
     stop_value = os.environ.get("CHRIMBUS_PI_STOP_TIME", "").strip()
+    return parse_operating_window(start_value, stop_value)
+
+
+def parse_operating_window(start_value, stop_value):
+    if not isinstance(start_value, str) or not isinstance(stop_value, str):
+        raise ValueError("start and end must be HH:MM strings or empty")
     if not start_value and not stop_value:
         return None
     if not start_value or not stop_value:
@@ -161,6 +70,39 @@ def operating_window_from_env():
     return start, stop
 
 
+def operating_window_values(window):
+    if window is None:
+        return {"start": "", "end": ""}
+    start, end = window
+    return {
+        "start": f"{start // 60:02d}:{start % 60:02d}",
+        "end": f"{end // 60:02d}:{end % 60:02d}",
+    }
+
+
+def load_admin_schedule(default):
+    try:
+        with SCHEDULE_FILE.open(encoding="utf-8") as schedule_file:
+            values = json.load(schedule_file)
+        if not isinstance(values, dict):
+            raise ValueError("schedule must be an object")
+        return parse_operating_window(values.get("start", ""), values.get("end", ""))
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        print(f"Could not load admin schedule; using environment schedule: {error}", flush=True)
+        return default
+
+
+def save_admin_schedule(window):
+    values = operating_window_values(window)
+    temporary_file = SCHEDULE_FILE.with_suffix(".json.tmp")
+    with temporary_file.open("w", encoding="utf-8") as schedule_file:
+        json.dump(values, schedule_file)
+        schedule_file.write("\n")
+    temporary_file.replace(SCHEDULE_FILE)
+
+
 def operating_window_active(window):
     if window is None:
         return True
@@ -172,164 +114,14 @@ def operating_window_active(window):
     return current >= start or current < stop
 
 
-def enqueue_diagnostic():
-    global FALLBACK_SUPPRESSED
-    with COMMAND_LOCK:
-        stop_event = threading.Event()
-        with STATE_LOCK:
-            event = STATE["stop_event"]
-            if event is not None:
-                event.set()
-        try:
-            COMMANDS.get_nowait()
-        except queue.Empty:
-            pass
-        COMMANDS.put_nowait(("diagnostic", "diagnostic", None, None, None, stop_event))
-        with STATE_LOCK:
-            FALLBACK_SUPPRESSED = False
-            STATE.update(status="queued", current="diagnostic", stop_event=stop_event, mode="diagnostic")
 
 
-def list_parade_examples():
-    examples = sorted(EXAMPLES_DIR.glob("*.json"))
-    if not examples:
-        raise ValueError("no JSON examples found")
-    return examples
 
 
-def enqueue_parade(examples):
-    global FALLBACK_SUPPRESSED
-    with COMMAND_LOCK:
-        stop_event = threading.Event()
-        with STATE_LOCK:
-            event = STATE["stop_event"]
-            if event is not None:
-                event.set()
-        try:
-            COMMANDS.get_nowait()
-        except queue.Empty:
-            pass
-        COMMANDS.put_nowait(("parade", examples, None, None, None, stop_event))
-        with STATE_LOCK:
-            FALLBACK_SUPPRESSED = False
-            STATE.update(status="queued", current="parade", stop_event=stop_event, mode="parade")
 
 
-def request_skip():
-    with STATE_LOCK:
-        if STATE["status"] != "playing":
-            return None
-        if STATE["mode"] == "parade":
-            STATE["skip_generation"] += 1
-        elif STATE["mode"] == "remote":
-            event = STATE["stop_event"]
-            if event is None:
-                return None
-            event.set()
-            STATE["status"] = "stopping"
-        else:
-            return None
-        return STATE["current"]
 
 
-def playback_worker():
-    pixels = neopixel.NeoPixel(
-        board.D18,
-        PIXEL_COUNT,
-        brightness=PIXEL_BRIGHTNESS,
-        auto_write=False,
-        pixel_order=neopixel.RGB,
-    )
-    try:
-        while True:
-            command = COMMANDS.get()
-            if command is PLAYBACK_SHUTDOWN:
-                break
-            kind, name, fps, frames, brightness, stop_event = command
-            if stop_event.is_set():
-                continue
-            if kind in ("pattern", "fallback", "remote_pattern"):
-                pixels.brightness = brightness
-            else:
-                pixels.brightness = 1.0
-            with STATE_LOCK:
-                if STATE["stop_event"] is stop_event:
-                    STATE.update(
-                        status="diagnostic" if kind == "diagnostic" else "playing",
-                        current="parade" if kind == "parade" else name,
-                    )
-            try:
-                if kind == "diagnostic":
-                    play_pixel_test(pixels, stop_event)
-                elif kind == "parade":
-                    while not stop_event.is_set():
-                        for example_path in name:
-                            if stop_event.is_set():
-                                break
-                            with STATE_LOCK:
-                                skip_generation = STATE["skip_generation"]
-                                if STATE["stop_event"] is stop_event:
-                                    STATE["current"] = example_path.stem
-                            try:
-                                with example_path.open() as animation_file:
-                                    animation = json.load(animation_file)
-                                example_fps, example_frames = validate_animation(animation)
-                            except (OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
-                                print(f"Skipping invalid parade example {example_path.name}: {error}", flush=True)
-                                continue
-                            frame_period = 1 / example_fps
-                            deadline = time.monotonic()
-                            for frame in example_frames:
-                                with STATE_LOCK:
-                                    skip_requested = STATE["skip_generation"] != skip_generation
-                                if stop_event.is_set() or skip_requested:
-                                    break
-                                pixels[:] = [tuple(pixel) for pixel in frame]
-                                pixels.show()
-                                deadline += frame_period
-                                stop_event.wait(max(0, deadline - time.monotonic()))
-                            del animation, example_frames
-                            with STATE_LOCK:
-                                skip_requested = STATE["skip_generation"] != skip_generation
-                            if stop_event.is_set():
-                                break
-                            if skip_requested:
-                                continue
-                elif kind == "remote_pattern":
-                    frame_period = 1 / fps
-                    deadline = time.monotonic()
-                    for frame in frames:
-                        if stop_event.is_set():
-                            break
-                        pixels[:] = [tuple(pixel) for pixel in frame]
-                        pixels.show()
-                        deadline += frame_period
-                        stop_event.wait(max(0, deadline - time.monotonic()))
-                else:
-                    frame_period = 1 / fps
-                    deadline = time.monotonic()
-                    while not stop_event.is_set():
-                        for frame in frames:
-                            if stop_event.is_set():
-                                break
-                            pixels[:] = [tuple(pixel) for pixel in frame]
-                            pixels.show()
-                            deadline += frame_period
-                            stop_event.wait(max(0, deadline - time.monotonic()))
-                        if time.monotonic() - deadline > frame_period:
-                            deadline = time.monotonic()
-            finally:
-                pixels.fill((0, 0, 0))
-                pixels.show()
-                with STATE_LOCK:
-                    if STATE["stop_event"] is stop_event:
-                        STATE.update(status="idle", current=None, stop_event=None, mode=None)
-    finally:
-        try:
-            pixels.fill((0, 0, 0))
-            pixels.show()
-        finally:
-            pixels.deinit()
 
 
 def make_handler(api_token, is_enabled=lambda: True):
@@ -342,31 +134,124 @@ def make_handler(api_token, is_enabled=lambda: True):
             self.end_headers()
             self.wfile.write(body)
 
-        def _authorized(self):
+        def _authorized(self, challenge=False):
             supplied = self.headers.get("Authorization", "")
             expected = f"Bearer {api_token}"
-            if not hmac.compare_digest(supplied, expected):
+            authorized = hmac.compare_digest(supplied, expected)
+            if supplied.startswith("Basic "):
+                try:
+                    decoded = base64.b64decode(supplied[6:], validate=True).decode("utf-8")
+                    username, separator, password = decoded.partition(":")
+                    authorized = (
+                        bool(separator)
+                        and username == "chrimbus"
+                        and hmac.compare_digest(password, api_token)
+                    )
+                except (binascii.Error, UnicodeDecodeError, ValueError):
+                    authorized = False
+            if authorized:
+                return True
+            if challenge:
+                body = b"Authentication required"
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="Chrimbus admin"')
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
                 self._json(401, {"error": "unauthorized"})
-                return False
-            return True
+            return False
+
+        def _local_only(self):
+            try:
+                address = ipaddress.ip_address(self.client_address[0])
+            except ValueError:
+                address = None
+            if address is not None and (
+                address.is_private or address.is_loopback or address.is_link_local
+            ):
+                return True
+            self._json(403, {"error": "admin is only available on the local network"})
+            return False
+
+        def _body_json(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > MAX_REQUEST_BYTES:
+                raise ValueError("request body size is invalid")
+            request = json.loads(self.rfile.read(length))
+            if not isinstance(request, dict):
+                raise ValueError("request body must be an object")
+            return request
 
         def do_GET(self):
-            if self.path != "/status":
+            if self.path in ("/admin", "/admin.css"):
+                if not self._local_only() or not self._authorized(challenge=True):
+                    return
+                try:
+                    asset = ADMIN_FILE if self.path == "/admin" else SURFACE_CSS_FILE
+                    body = asset.read_bytes()
+                except OSError as error:
+                    self._json(500, {"error": f"could not read admin asset: {error}"})
+                    return
+                self.send_response(200)
+                content_type = "text/html; charset=utf-8" if self.path == "/admin" else "text/css; charset=utf-8"
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path not in ("/status", "/examples", "/schedule"):
                 self._json(404, {"error": "not found"})
+                return
+            if self.path in ("/examples", "/schedule") and not self._local_only():
                 return
             if not self._authorized():
                 return
-            with STATE_LOCK:
-                self._json(200, {"status": STATE["status"], "current": STATE["current"]})
+            if self.path == "/examples":
+                self._json(200, {"examples": [path.stem for path in sorted(EXAMPLES_DIR.glob("*.json"))]})
+                return
+            if self.path == "/schedule":
+                with OPERATING_WINDOW_LOCK:
+                    self._json(200, operating_window_values(OPERATING_WINDOW))
+                return
+            self._json(200, get_status())
 
         def do_POST(self):
-            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report"):
+            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule"):
                 self._json(404, {"error": "not found"})
+                return
+            if self.path == "/schedule" and not self._local_only():
                 return
             if not self._authorized():
                 return
             if self.path in ("/pattern", "/diagnostic", "/parade") and not is_enabled():
                 self._json(503, {"error": "Pi is outside its scheduled active hours"})
+                return
+            if self.path == "/schedule":
+                global OPERATING_WINDOW
+                try:
+                    request = self._body_json()
+                    start = request.get("start", "")
+                    end = request.get("end", "")
+                    if not isinstance(start, str) or not isinstance(end, str):
+                        raise ValueError("start and end must be HH:MM strings or empty")
+                    window = parse_operating_window(start, end)
+                    save_admin_schedule(window)
+                except OSError as error:
+                    self._json(500, {"error": f"could not save schedule: {error}"})
+                    return
+                except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
+                    self._json(400, {"error": str(error)})
+                    return
+                was_enabled = is_enabled()
+                with OPERATING_WINDOW_LOCK:
+                    OPERATING_WINDOW = window
+                if was_enabled and not is_enabled():
+                    request_stop()
+                elif not was_enabled and is_enabled():
+                    resume_fallback(is_enabled)
+                self._json(200, operating_window_values(window))
                 return
             if self.path == "/stop":
                 status = request_stop()
@@ -380,8 +265,7 @@ def make_handler(api_token, is_enabled=lambda: True):
                 self._json(202, {"status": "skipping", "current": current})
                 return
             if self.path == "/report":
-                with STATE_LOCK:
-                    current = STATE["current"]
+                current = get_status()["current"]
                 timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
                 try:
                     with REPORTS_LOCK:
@@ -451,17 +335,22 @@ def make_handler(api_token, is_enabled=lambda: True):
 
 
 def main():
+    global OPERATING_WINDOW
     token = os.environ.get("CHRIMBUS_PI_API_KEY", "")
     if len(token) < 32:
         raise SystemExit("CHRIMBUS_PI_API_KEY must be a random secret of at least 32 characters")
     try:
-        operating_window = operating_window_from_env()
+        operating_window = load_admin_schedule(operating_window_from_env())
     except ValueError as error:
         raise SystemExit(str(error)) from error
+    with OPERATING_WINDOW_LOCK:
+        OPERATING_WINDOW = operating_window
     shutdown_event = threading.Event()
 
     def is_enabled():
-        return not shutdown_event.is_set() and operating_window_active(operating_window)
+        with OPERATING_WINDOW_LOCK:
+            window = OPERATING_WINDOW
+        return not shutdown_event.is_set() and operating_window_active(window)
 
     host = os.environ.get("CHRIMBUS_PI_HOST", "0.0.0.0")
     port = int(os.environ.get("CHRIMBUS_PI_PORT", "8765"))
@@ -473,14 +362,6 @@ def main():
             print(f"Skipping invalid Railway animation: {error}", flush=True)
             return
         enqueue_remote_pattern(fps, frames, is_enabled)
-
-    def playback_is_idle():
-        if not is_enabled():
-            return False
-        with STATE_LOCK:
-            return STATE["status"] == "idle" or (
-                STATE["mode"] == "fallback" and STATE["status"] in ("queued", "playing")
-            )
 
     def queue_fallback():
         enqueue_fallback(is_enabled)
@@ -502,7 +383,7 @@ def main():
     worker = threading.Thread(target=playback_worker, name="led-playback", daemon=True)
     railway_client = threading.Thread(
         target=poll_forever,
-        args=(token, playback_is_idle, receive_remote_animation, queue_fallback, shutdown_event),
+        args=(token, lambda: is_idle_or_fallback(is_enabled), receive_remote_animation, queue_fallback, shutdown_event),
         name="railway-pattern-poller",
         daemon=True,
     )
@@ -513,10 +394,10 @@ def main():
         raise KeyboardInterrupt
 
     print(f"Chrimbus Pi control listening on {host}:{port}")
-    if operating_window is None:
+    if OPERATING_WINDOW is None:
         print("Pi active window: all day", flush=True)
     else:
-        start, stop = operating_window
+        start, stop = OPERATING_WINDOW
         print(
             f"Pi active window: {start // 60:02d}:{start % 60:02d}-"
             f"{stop // 60:02d}:{stop % 60:02d} local time",
@@ -535,15 +416,7 @@ def main():
     finally:
         shutdown_event.set()
         server.server_close()
-        request_stop()
-        with COMMAND_LOCK:
-            try:
-                COMMANDS.get_nowait()
-            except queue.Empty:
-                pass
-            COMMANDS.put_nowait(PLAYBACK_SHUTDOWN)
-        if worker.is_alive():
-            worker.join()
+        shutdown_playback(worker)
         if schedule_monitor.is_alive():
             schedule_monitor.join(timeout=1)
 
