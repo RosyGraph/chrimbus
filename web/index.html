@@ -1,20 +1,72 @@
-<head>
-  <link rel="stylesheet" href="%BASE_URL%src/style.css" />
-</head>
-<body>
-  <p id="examples"></p>
-  <canvas id="display" width="810" height="596"></canvas>
-  <p class="geometry-info">
-    The <a href="%BASE_URL%geometry.json">geometry JSON</a> maps each LED index to its
-    normalized position in the display.
-  </p>
-  <input
-    id="animation-upload"
-    type="file"
-    accept=".json,application/json"
-    hidden
-  />
-  <label for="animation-upload" class="upload-button"> upload animation </label>
-  <p id="error" role="alert"></p>
-  <script type="module" src="%BASE_URL%src/main.ts"></script>
-</body>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chrimbus</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Chrimbus</h1>
+      <button id="open" type="button">+ Open JSON</button>
+      <input
+        id="animation-upload"
+        type="file"
+        accept=".json,application/json"
+        multiple
+        hidden
+      />
+    </header>
+    <main>
+      <section aria-label="Animation preview">
+        <canvas
+          id="display"
+          width="810"
+          height="596"
+          aria-label="LED display"
+        ></canvas>
+        <div class="controls">
+          <button type="button" id="toggle" disabled>Pause</button>
+          <input
+            id="frame"
+            type="range"
+            min="0"
+            max="0"
+            value="0"
+            aria-label="Seek"
+            disabled
+          />
+          <span id="clock"></span>
+        </div>
+        <h2 id="playing" aria-live="polite">Loading…</h2>
+        <p id="error" role="alert"></p>
+      </section>
+      <section id="library" aria-label="Animation library">
+        <div id="sources" role="group" aria-label="Animation source">
+          <button type="button" id="repo" aria-pressed="true">Repo</button>
+          <button type="button" id="local" aria-pressed="false">
+            My files
+          </button>
+          <button type="button" id="shared" aria-pressed="false" hidden>
+            Submissions
+          </button>
+        </div>
+        <input
+          type="search"
+          id="search"
+          placeholder="Search animations"
+          aria-label="Search animations"
+        />
+        <p id="notice" role="status"></p>
+        <div id="examples"></div>
+        <button type="button" id="more" hidden>Load older submissions</button>
+      </section>
+    </main>
+    <footer>
+      <span>Files you open stay in this tab.</span>
+      <a href="%BASE_URL%geometry.json">LED geometry</a>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

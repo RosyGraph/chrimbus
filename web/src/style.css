@@ -1,85 +1,163 @@
 :root {
-  --bg: #ffffff;
-  --fg: #111111;
-  --muted: #666666;
-  --canvas-width: 800px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111111;
-    --fg: #eeeeee;
-    --muted: #aaaaaa;
-  }
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #111);
+  --fg: light-dark(#111, #eee);
+  --muted: light-dark(#626262, #aaa);
+  --border: light-dark(#dfdfdf, #383838);
+  font-family:
+    "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--fg);
+  background: var(--bg);
 }
 
 * {
   box-sizing: border-box;
 }
 
-html {
-  color-scheme: light dark;
-  font-family:
-    "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  background: var(--bg);
-  color: var(--fg);
+body {
+  margin: 0 auto;
+  padding: 1rem;
+  max-width: 75rem;
 }
 
-body {
+header,
+footer,
+.controls,
+#sources {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+header,
+footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-block: 0.75rem;
+}
+
+h1,
+h2,
+p {
   margin: 0;
-  min-height: 100vh;
+}
+h1 {
+  font-size: 1.5rem;
+  letter-spacing: -0.06em;
+}
+h2,
+#error {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+#error {
+  color: light-dark(#b21b24, #ff858f);
+  margin-top: 0.5rem;
+}
+
+main {
   display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr) minmax(19rem, 30%);
+  gap: 1.5rem;
+  padding-block: 1rem;
+  border-block: 1px solid var(--border);
 }
 
 canvas {
   display: block;
-  width: min(var(--canvas-width), calc(100vw - 2rem));
+  width: 100%;
   height: auto;
+  background: #111;
 }
 
-#examples {
-  width: min(var(--canvas-width), calc(100vw - 2rem));
-  margin: 0;
-  text-align: justify;
-  text-align-last: justify;
+button,
+input {
+  color: inherit;
+  font: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 0.625rem;
+  min-height: 2.75rem;
 }
 
-.geometry-info {
-  width: min(var(--canvas-width), calc(100vw - 2rem));
-  margin: 0;
-  color: var(--muted);
+button {
+  cursor: pointer;
   font-size: 0.875rem;
 }
-
-.geometry-info a {
-  color: inherit;
+button:hover,
+button:focus-visible {
+  border-color: var(--fg);
 }
-.upload-button,
-.file-button {
-  display: inline-block;
-  padding: 0.5rem 1rem;
-  cursor: pointer;
-  font: inherit;
-  transition:
-    background 100ms ease,
-    color 100ms ease;
-}
-
-.upload-button:hover,
-.file-button:hover {
+button[aria-pressed="true"],
+#open {
   background: var(--fg);
   color: var(--bg);
 }
-#error {
-  background: #c33;
-  color: var(--bg);
+footer,
+#clock,
+#notice {
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
-button.file-button {
-  appearance: none;
-  border: 0;
-  background: none;
+a {
   color: inherit;
+}
+.controls {
+  padding-block: 0.75rem;
+}
+#frame {
+  min-width: 0;
+  flex: 1;
+  accent-color: var(--fg);
+  padding: 0;
+  cursor: pointer;
+}
+#toggle {
+  width: 4.5rem;
+}
+
+#library {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.625rem;
+}
+#sources {
+  gap: 0;
+}
+#sources button {
+  flex: 1;
+  padding-inline: 0.25rem;
+  white-space: nowrap;
+}
+#search {
+  width: 100%;
+}
+#examples {
+  flex: 1 0 12rem;
+  overflow-y: auto;
+}
+.file-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  border-bottom-color: var(--border);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 50rem) {
+  main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  #examples {
+    flex-basis: clamp(12rem, 36vh, 24rem);
+  }
+  header {
+    padding-top: 0;
+  }
 }
