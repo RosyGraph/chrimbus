@@ -39,7 +39,19 @@
           />
           <span id="clock"></span>
         </div>
-        <h2 id="playing" aria-live="polite">Loading…</h2>
+        <div class="now-playing">
+          <h2 id="playing" aria-live="polite">Loading…</h2>
+          <button type="button" id="share" aria-live="polite" hidden>
+            Copy link
+          </button>
+        </div>
+        <input
+          id="link"
+          aria-label="Animation link"
+          type="url"
+          readonly
+          hidden
+        />
         <p id="error" role="alert"></p>
       </section>
       <section id="library" aria-label="Animation library">

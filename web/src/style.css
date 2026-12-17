@@ -23,6 +23,7 @@ body {
 header,
 footer,
 .controls,
+.now-playing,
 #sources {
   display: flex;
   align-items: center;
@@ -114,6 +115,17 @@ a {
 }
 #toggle {
   width: 4.5rem;
+}
+.now-playing {
+  justify-content: space-between;
+}
+#share {
+  white-space: nowrap;
+  min-width: 7rem;
+}
+#link {
+  width: 100%;
+  margin-top: 0.5rem;
 }
 
 #library {

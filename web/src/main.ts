@@ -1,7 +1,14 @@
 import { drawFrame, parseGeometry } from "./renderer";
 import { validateAnimation } from "./animation";
 import { play } from "./player";
-import { examples, galleryURL, submissions, type Entry } from "./library";
+import {
+  examples,
+  galleryURL,
+  initialEntry,
+  submissions,
+  type Entry,
+} from "./library";
+import { updateShare } from "./share";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#display")!;
 const ctx = canvas.getContext("2d")!;
@@ -20,7 +27,7 @@ const sources = {
   local: document.querySelector<HTMLButtonElement>("#local")!,
   shared: document.querySelector<HTMLButtonElement>("#shared")!,
 };
-type Source = keyof typeof sources;
+type Source = Entry["source"];
 const library: Record<Source, Entry[]> = {
   repo: examples,
   local: [],
@@ -106,6 +113,7 @@ async function select(entry: Entry) {
     };
     draw();
     resume();
+    updateShare(entry);
   } catch (err) {
     if (request.signal.aborted) return;
     if (!current) title.textContent = "Select an animation";
@@ -157,8 +165,10 @@ function updateSelection() {
   for (const [entry, button] of buttons) {
     const selected =
       entry === current ||
-      (entry.status && current?.status && entry.name === current.name);
-    button.setAttribute("aria-pressed", String(!!selected));
+      (entry.source === "shared" &&
+        current?.source === "shared" &&
+        entry.id === current.id);
+    button.setAttribute("aria-pressed", String(selected));
     button.lastElementChild!.textContent =
       entry === pending ? "Loading…" : (entry.status ?? "");
   }
@@ -209,6 +219,7 @@ document.querySelector<HTMLButtonElement>("#open")!.onclick = () =>
   upload.click();
 upload.onchange = () => {
   const entries = Array.from(upload.files ?? [], (file): Entry => ({
+    source: "local",
     name: file.name,
     load: async () => JSON.parse(await file.text()),
   }));
@@ -219,9 +230,14 @@ upload.onchange = () => {
   select(entries[0]);
 };
 
-const initial =
-  examples.find((entry) => entry.name === "v0-twinkly_snow") ?? examples[0];
+const params = new URLSearchParams(location.search);
+const initial = initialEntry(params);
 if (initial) {
-  renderList();
+  browse(initial.source);
   select(initial);
+} else if (params.has("animation") || params.has("submission")) {
+  browse("repo");
+  title.textContent = "Select an animation";
+  error.textContent =
+    "This animation link is unavailable. Choose another animation from the library.";
 } else browse("local");
