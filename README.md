@@ -53,7 +53,7 @@ YELLOW (light is additive)
 </details>
 
 <details>
-<summary>How about `[200, 16, 46]`?</summary>
+<summary>How about [200, 16, 46]?</summary>
 
 [Pantone 186 C](https://www.pantone.com/na/en-us/color-finder/186-c) or "santa's trousers"
 </details>
