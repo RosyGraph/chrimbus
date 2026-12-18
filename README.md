@@ -62,6 +62,8 @@ YELLOW (light is additive)
 
 There are 250 lights in my window. Look!
 
+![The Chrimbus window display](chrimbus.jpg)
+
 Each frame is the same: it has 250 lights.
 
 ```jsonc
