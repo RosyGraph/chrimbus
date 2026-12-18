@@ -82,6 +82,18 @@
       </form>
     </section>
 
+    <section aria-labelledby="users-title">
+      <h2 id="users-title">API users</h2>
+      <p class="muted">Claim links expire after one day and reveal the key once. Copy and share the POST command with the user.</p>
+      <form id="user-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="off" required maxlength="64" />
+        <button type="submit" class="file-button">Issue API key</button>
+      </form>
+      <p id="user-notice" role="status" aria-live="polite"></p>
+      <ul id="users"></ul>
+    </section>
+
     <script>
       const current = document.querySelector("#current");
       const notice = document.querySelector("#notice");
@@ -89,6 +101,8 @@
       const brightness = document.querySelector("#brightness");
       const brightnessValue = document.querySelector("#brightness-value");
       const skip = document.querySelector("#skip");
+      const userList = document.querySelector("#users");
+      const userNotice = document.querySelector("#user-notice");
       let lastState;
 
       async function api(path, options = {}) {
@@ -155,6 +169,74 @@
         });
       });
 
+      async function refreshUsers() {
+        const { users } = await api("/admin/users/list");
+        userList.replaceChildren();
+        for (const user of users) {
+          const item = document.createElement("li");
+          const label = document.createElement("span");
+          label.textContent = `${user.username}: ${user.claim_url ? "claim pending" : user.claimed ? "claimed" : "link expired"}`;
+          item.append(label);
+          if (user.claim_url) {
+            item.append(document.createTextNode(" "));
+            item.append(copyClaimButton(user.claim_url));
+          }
+          const revoke = document.createElement("button");
+          revoke.type = "button";
+          revoke.textContent = "Remove";
+          revoke.addEventListener("click", async () => {
+            await api(`/admin/users/${user.id}/revoke`, { method: "POST" });
+            await refreshUsers();
+          });
+          item.append(revoke);
+          userList.append(item);
+        }
+      }
+      document.querySelector("#user-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        try {
+          const result = await api("/admin/users/create", {
+            method: "POST",
+            body: JSON.stringify({ username: document.querySelector("#username").value }),
+          });
+          userNotice.replaceChildren(document.createTextNode("Issued. "));
+          userNotice.append(copyClaimButton(result.claim_url));
+          document.querySelector("#username").value = "";
+          await refreshUsers();
+        } catch (error) {
+          userNotice.textContent = error.message;
+        }
+      });
+
+      function copyClaimButton(url) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Copy claim command";
+        button.addEventListener("click", async () => {
+          const command = `curl -fsS -X POST '${url}'`;
+          try {
+            if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+            await navigator.clipboard.writeText(command);
+          } catch {
+            const field = document.createElement("textarea");
+            field.value = command;
+            field.style.position = "fixed";
+            field.style.left = "-10000px";
+            document.body.append(field);
+            field.select();
+            const copied = document.execCommand("copy");
+            field.remove();
+            if (!copied) {
+              userNotice.textContent = command;
+              return;
+            }
+          }
+          button.textContent = "Copied!";
+          window.setTimeout(() => { button.textContent = "Copy claim command"; }, 2000);
+        });
+        return button;
+      }
+
       async function initialize() {
         try {
           const [{ examples }, schedule] = await Promise.all([
@@ -169,6 +251,7 @@
           }
           document.querySelector("#start").value = schedule.start;
           document.querySelector("#end").value = schedule.end;
+          await refreshUsers();
         } catch (error) {
           notice.textContent = error.message;
         }

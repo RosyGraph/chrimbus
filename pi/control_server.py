@@ -12,6 +12,8 @@ import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 from play_animation import PIXEL_BRIGHTNESS, validate_animation
 from playback import (
@@ -39,6 +41,7 @@ ADMIN_FILE = Path(__file__).resolve().parent / "admin.html"
 SURFACE_CSS_FILE = Path(__file__).resolve().parents[1] / "web/src/style.css"
 SCHEDULE_FILE = Path(__file__).resolve().parent / "admin-schedule.json"
 REPORTS_LOCK = threading.Lock()
+API_ADMIN_URL = os.environ.get("CHRIMBUS_API_ADMIN_URL", "https://api.chrimbus.rosygraph.com/admin/users")
 OPERATING_WINDOW_LOCK = threading.Lock()
 OPERATING_WINDOW = None
 
@@ -114,6 +117,29 @@ def operating_window_active(window):
     return current >= start or current < stop
 
 
+def api_admin_request(path="", method="GET", payload=None):
+    body = json.dumps(payload).encode() if payload is not None else None
+    request = Request(
+        API_ADMIN_URL + path,
+        data=body,
+        method=method,
+        headers={
+            "Authorization": f"Bearer {os.environ.get('CHRIMBUS_PI_API_KEY', '')}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read())
+    except HTTPError as error:
+        try:
+            return error.code, json.loads(error.read())
+        except (ValueError, json.JSONDecodeError):
+            return error.code, {"error": "API service rejected the request"}
+    except (URLError, TimeoutError, OSError, ValueError) as error:
+        return 502, {"error": f"API service unavailable: {error}"}
+
+
 
 
 
@@ -185,28 +211,32 @@ def make_handler(api_token, is_enabled=lambda: True):
             return request
 
         def do_GET(self):
-            if self.path in ("/admin", "/admin.css"):
+            if self.path in ("/admin", "/admin/users", "/admin.css"):
                 if not self._local_only() or not self._authorized(challenge=True):
                     return
                 try:
-                    asset = ADMIN_FILE if self.path == "/admin" else SURFACE_CSS_FILE
+                    asset = ADMIN_FILE if self.path in ("/admin", "/admin/users") else SURFACE_CSS_FILE
                     body = asset.read_bytes()
                 except OSError as error:
                     self._json(500, {"error": f"could not read admin asset: {error}"})
                     return
                 self.send_response(200)
-                content_type = "text/html; charset=utf-8" if self.path == "/admin" else "text/css; charset=utf-8"
+                content_type = "text/html; charset=utf-8" if self.path in ("/admin", "/admin/users") else "text/css; charset=utf-8"
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if self.path not in ("/status", "/examples", "/schedule"):
+            if self.path not in ("/status", "/examples", "/schedule", "/admin/users/list"):
                 self._json(404, {"error": "not found"})
                 return
-            if self.path in ("/examples", "/schedule") and not self._local_only():
+            if self.path in ("/examples", "/schedule", "/admin/users/list") and not self._local_only():
                 return
             if not self._authorized():
+                return
+            if self.path == "/admin/users/list":
+                status, result = api_admin_request()
+                self._json(status, result)
                 return
             if self.path == "/examples":
                 self._json(200, {"examples": [path.stem for path in sorted(EXAMPLES_DIR.glob("*.json"))]})
@@ -218,12 +248,28 @@ def make_handler(api_token, is_enabled=lambda: True):
             self._json(200, get_status())
 
         def do_POST(self):
-            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule"):
+            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule", "/admin/users/create") and not re.fullmatch(r"/admin/users/[0-9]+/revoke", self.path):
                 self._json(404, {"error": "not found"})
                 return
-            if self.path == "/schedule" and not self._local_only():
+            if (self.path == "/schedule" or self.path.startswith("/admin/users/")) and not self._local_only():
                 return
             if not self._authorized():
+                return
+            if self.path == "/admin/users/create":
+                try:
+                    request = self._body_json()
+                    username = request.get("username")
+                    if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", username.strip()):
+                        raise ValueError("username must be 1–64 letters, numbers, dots, underscores, @ or hyphens")
+                    status, result = api_admin_request("", "POST", {"username": username.strip()})
+                    self._json(status, result)
+                except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
+                    self._json(400, {"error": str(error)})
+                return
+            revoke = re.fullmatch(r"/admin/users/([0-9]+)/revoke", self.path)
+            if revoke:
+                status, result = api_admin_request(f"/{revoke.group(1)}", "DELETE")
+                self._json(status, result)
                 return
             if self.path in ("/pattern", "/diagnostic", "/parade") and not is_enabled():
                 self._json(503, {"error": "Pi is outside its scheduled active hours"})
