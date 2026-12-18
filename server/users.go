@@ -101,7 +101,7 @@ func registerUserRoutes(mux *http.ServeMux, cfg serverConfig, db *sql.DB) {
 		}
 		revokeAPIUser(w, req, db)
 	})
-	mux.HandleFunc("POST /api/claim/{token}", func(w http.ResponseWriter, req *http.Request) {
+	mux.HandleFunc("POST /claim/{token}", func(w http.ResponseWriter, req *http.Request) {
 		claimAPIKey(w, req, cfg, db)
 	})
 }

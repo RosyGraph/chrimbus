@@ -68,10 +68,10 @@ The Pi admin panel proxies user management to the API service using the Pi
 key. Set `CHRIMBUS_API_ADMIN_URL` on the Pi if the admin API is not at
 `https://api.chrimbus.rosygraph.com/admin/users`. The API service stores the
 user, encrypted key, and one-time claim token in SQLite. Claim links default to
-`https://chrimbus.rosygraph.com/api/claim/<token>`; set
+`https://api.chrimbus.rosygraph.com/claim/<token>`; set
 `CHRIMBUS_CLAIM_BASE_URL` if the public hostname differs.
 
-`POST /api/claim/{token}` is public. It returns the API key as plain text once,
+`POST /claim/{token}` is public. It returns the API key as plain text once,
 then invalidates the token. Tokens expire after 24 hours. The Pi-key-protected
 `GET /admin/users`, `POST /admin/users` (`{"username":"..."}`), and
 `DELETE /admin/users/{id}` endpoints support the local Pi admin panel. User
