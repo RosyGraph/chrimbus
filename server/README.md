@@ -6,8 +6,10 @@ port `8080` when `PORT` is unset.
 
 To persist the SQLite queue across deployments, attach a Railway volume at
 `/data` and set `CHRIMBUS_DB_PATH=/data/chrimbus.db`. Set the service healthcheck
-path to `/health`, and configure `CHRIMBUS_API_KEY` and `CHRIMBUS_PI_API_KEY`
-as separate Railway secrets.
+path to `/health`, and configure `CHRIMBUS_API_KEY`, `CHRIMBUS_PI_API_KEY`,
+and `CHRIMBUS_API_KEY_PEPPER` as separate Railway secrets. The pepper must be
+at least 32 characters, unique, and kept stable with the persistent database;
+it encrypts issued API keys and pending claim tokens.
 
 ## Pattern queue API
 
@@ -59,3 +61,18 @@ The public endpoints allow cross-origin reads and never claim a pattern.
 
 Unsetting the server flag and restarting disables both public routes. The
 authenticated `/pattern` routes are independent of the gallery.
+
+## API user issuance
+
+The Pi admin panel proxies user management to the API service using the Pi
+key. Set `CHRIMBUS_API_ADMIN_URL` on the Pi if the admin API is not at
+`https://api.chrimbus.rosygraph.com/admin/users`. The API service stores the
+user, encrypted key, and one-time claim token in SQLite. Claim links default to
+`https://chrimbus.rosygraph.com/api/claim/<token>`; set
+`CHRIMBUS_CLAIM_BASE_URL` if the public hostname differs.
+
+`POST /api/claim/{token}` is public. It returns the API key as plain text once,
+then invalidates the token. Tokens expire after 24 hours. The Pi-key-protected
+`GET /admin/users`, `POST /admin/users` (`{"username":"..."}`), and
+`DELETE /admin/users/{id}` endpoints support the local Pi admin panel. User
+keys do not authenticate any consumer endpoints yet.

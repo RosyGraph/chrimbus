@@ -31,6 +31,8 @@ type serverConfig struct {
 	maxPatternBytes   int64
 	port              int
 	dbPath            string
+	apiKeyPepper      []byte
+	claimBaseURL      string
 }
 
 func serverConfigFromEnv() (serverConfig, error) {
@@ -42,6 +44,7 @@ func serverConfigFromEnv() (serverConfig, error) {
 	if apiKey == piAPIKey {
 		return serverConfig{}, errors.New("CHRIMBUS_API_KEY and CHRIMBUS_PI_API_KEY must be different")
 	}
+	pepper := os.Getenv("CHRIMBUS_API_KEY_PEPPER")
 
 	maxQueuedPatterns, err := maxQueuedPatternsFromEnv()
 	if err != nil {
@@ -67,7 +70,16 @@ func serverConfigFromEnv() (serverConfig, error) {
 		maxPatternBytes:   maxPatternBytes,
 		port:              port,
 		dbPath:            dbPath,
+		apiKeyPepper:      []byte(pepper),
+		claimBaseURL:      envOrDefault("CHRIMBUS_CLAIM_BASE_URL", "https://chrimbus.rosygraph.com/api/claim/"),
 	}, nil
+}
+
+func envOrDefault(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func portFromEnv() (int, error) {
@@ -124,6 +136,22 @@ func openDB(path string) (*sql.DB, error) {
 			pi_claimed_at DATETIME
 		)
 	`)
+	if err == nil {
+		_, err = db.Exec(`CREATE TABLE IF NOT EXISTS api_users (
+			id INTEGER PRIMARY KEY,
+			username TEXT NOT NULL UNIQUE,
+			key_salt BLOB NOT NULL,
+			key_nonce BLOB NOT NULL,
+			encrypted_key BLOB NOT NULL,
+			claim_hash BLOB,
+			claim_nonce BLOB,
+			encrypted_claim BLOB,
+			created_at INTEGER NOT NULL,
+			claim_expires_at INTEGER,
+			claimed_at INTEGER,
+			revoked_at INTEGER
+		)`)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -252,6 +280,7 @@ func routes(cfg serverConfig, db *sql.DB) http.Handler {
 	mux.HandleFunc("GET /health", health(db))
 	mux.HandleFunc("GET /pattern", nextPattern(cfg, db))
 	mux.HandleFunc("POST /pattern", pattern(cfg, db))
+	registerUserRoutes(mux, cfg, db)
 	if cfg.publicGallery {
 		registerGallery(mux, db)
 	}

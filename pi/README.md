@@ -34,6 +34,10 @@ Pi's local timezone. Leave both schedule fields blank to run all day. Saved
 hours persist in `pi/admin-schedule.json` and take precedence over the
 environment schedule; remove that file to return to the environment values.
 
+The local admin panel also lets you issue API keys, copy a POST command for
+someone to claim a key, and remove a user. Claim commands work once and expire
+after 24 hours. Generated keys are not yet accepted by API endpoints.
+
 - `POST /pattern` — JSON body: `{"example":"twink","brightness":0.6}`.
   Example names match case-insensitive substrings; exact names take priority.
   Unknown names return `404`; ambiguous names return `409` with matches.
