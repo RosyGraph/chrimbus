@@ -71,7 +71,7 @@ func serverConfigFromEnv() (serverConfig, error) {
 		port:              port,
 		dbPath:            dbPath,
 		apiKeyPepper:      []byte(pepper),
-		claimBaseURL:      envOrDefault("CHRIMBUS_CLAIM_BASE_URL", "https://chrimbus.rosygraph.com/api/claim/"),
+		claimBaseURL:      envOrDefault("CHRIMBUS_CLAIM_BASE_URL", "https://api.chrimbus.rosygraph.com/claim/"),
 	}, nil
 }
 
