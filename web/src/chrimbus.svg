@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 574 116">
+ <defs>
+  <linearGradient id="chrome" x1="0" x2="0" y1="0" y2="1">
+   <stop stop-color="#fff"/>
+   <stop offset=".07" stop-color="#37faff"/>
+   <stop offset=".27" stop-color="#3182ff"/>
+   <stop offset=".45" stop-color="#bffcff"/>
+   <stop offset=".495" stop-color="#fff"/>
+   <stop offset=".5" stop-color="#610083"/>
+   <stop offset=".56" stop-color="#ff1768"/>
+   <stop offset=".75" stop-color="#ff8515"/>
+   <stop offset=".93" stop-color="#ffff30"/>
+   <stop offset="1" stop-color="#ffffcf"/>
+  </linearGradient>
+  <g id="word" fill-rule="evenodd">
+   <path d="M59 28H39V16H22V64H39V50H59V69L48 80H12L1 69V11L12 0H48L59 11Z"/>
+   <path transform="translate(65)" d="M0 0H21V30H39V0H60V80H39V47H21V80H0Z"/>
+   <path transform="translate(132)" d="M0 0H48L60 11V38L49 47L62 80H40L30 50H21V80H0ZM21 16V34H39V16Z"/>
+   <path transform="translate(200)" d="M0 0H22V80H0Z"/>
+   <path transform="translate(229)" d="M0 0H27L39 40L51 0H78V80H59V32L46 80H32L19 32V80H0Z"/>
+   <path transform="translate(314)" d="M0 0H48L59 11V32L51 39L60 46V69L49 80H0ZM21 16V32H38V16ZM21 47V64H39V47Z"/>
+   <path transform="translate(381)" d="M0 0H21V64H39V0H60V69L49 80H11L0 69Z"/>
+   <path transform="translate(448)" d="M59 26H39V16H21V30L49 33L60 44V69L49 80H12L1 69V54H21V64H39V50L12 47L0 36V11L11 0H48L59 11Z"/>
+  </g>
+ </defs>
+ <g transform="translate(39 11) skewX(-13)" stroke-linejoin="round">
+  <use href="#word" transform="translate(-8 13)" stroke="#110332" stroke-width="7" fill="#110332"/>
+  <use href="#word" transform="translate(-6 10)" stroke="#5e1191" stroke-width="6" fill="#5e1191"/>
+  <use href="#word" transform="translate(-3 6)" stroke="#ca43f3" stroke-width="5" fill="#ca43f3"/>
+  <use href="#word" stroke="#150537" stroke-width="7"/>
+  <use href="#word" fill="url(#chrome)" stroke="white" stroke-width="2"/>
+ </g>
+ <g stroke="#161347" stroke-width="4" paint-order="stroke" fill="white" font-family="Arial, sans-serif" font-weight="bold" font-size="16">
+  <text x="548" y="20">TM</text>
+ </g>
+</svg>

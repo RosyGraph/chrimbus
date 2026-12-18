@@ -3,34 +3,62 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Chrimbus</title>
+    <title>Chrimbus • Home Page</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <header>
-      <h1>Chrimbus</h1>
-      <button id="open" type="button">+ Open JSON</button>
-      <input
-        id="animation-upload"
-        type="file"
-        accept=".json,application/json"
-        multiple
-        hidden
-      />
+      <div class="banner">
+        <span class="tree"></span>
+        <h1>
+          <img
+            src="/src/chrimbus.svg"
+            alt="Chrimbus"
+            width="574"
+            height="116"
+          />
+        </h1>
+        <span class="tree"></span>
+      </div>
+      <p>The #1 Christmas light site on Chris’s street!</p>
     </header>
+    <aside class="news raised" aria-label="Site news">
+      <i class="speaker"></i>
+      <div
+        class="ticker inset"
+        role="region"
+        aria-label="News ticker"
+        tabindex="0"
+      >
+        <span
+          ><b>NEW!</b> Chris asked for minimalism. We removed the third
+          Christmas tree. <em>★</em> Now compatible with all 250 light bulbs!
+          <em>★</em> Please do not pick up the phone while the lights are
+          downloading. <em>★</em></span
+        >
+      </div>
+      <button id="minimal"><i class="wand"></i> Make it minimal</button>
+    </aside>
+
     <main>
-      <section aria-label="Animation preview">
-        <canvas
-          id="display"
-          width="810"
-          height="596"
-          aria-label="LED display"
-        ></canvas>
-        <div class="view-controls" role="group" aria-label="Display options">
-          <button type="button" id="expand" aria-pressed="false">Expand</button>
-          <button type="button" id="glow" aria-pressed="false" disabled>
-            Glow
-          </button>
+      <section class="raised" id="player" aria-label="Animation preview">
+        <div class="bar">
+          <i class="monitor"></i><strong>Chrimbus.exe</strong>
+          <button
+            id="expand"
+            aria-label="Expand"
+            title="Expand"
+            aria-pressed="false"
+          ></button>
+          <button class="quit" aria-label="Close player" title="Close"></button>
+        </div>
+        <div class="screen inset">
+          <canvas
+            id="display"
+            width="810"
+            height="596"
+            aria-label="LED display"
+          ></canvas>
         </div>
         <div class="controls">
           <button type="button" id="toggle" disabled>Pause</button>
@@ -45,7 +73,7 @@
           />
           <span id="clock"></span>
         </div>
-        <div class="speed-controls">
+        <div class="settings">
           <label for="fps">FPS</label>
           <input
             id="fps"
@@ -57,12 +85,16 @@
             disabled
           />
           <button type="button" id="reset-fps" disabled>Reset FPS</button>
-        </div>
-        <div class="now-playing">
-          <h2 id="playing" aria-live="polite">Loading…</h2>
+          <button type="button" id="glow" aria-pressed="true" disabled>
+            Glow
+          </button>
           <button type="button" id="share" aria-live="polite" hidden>
             Copy link
           </button>
+        </div>
+        <div class="status">
+          <h2 id="playing" aria-live="polite">Loading…</h2>
+          <span>250 LEDs</span>
         </div>
         <input
           id="link"
@@ -73,7 +105,37 @@
         />
         <p id="error" role="alert"></p>
       </section>
-      <section id="library" aria-label="Animation library">
+
+      <section class="raised" id="library" aria-label="Animation library">
+        <div class="bar">
+          <i class="folder"></i><strong>Animation Library</strong>
+          <button id="help" aria-label="Library help" title="Help">?</button>
+          <button
+            class="quit"
+            aria-label="Close library"
+            title="Close"
+          ></button>
+        </div>
+        <div class="toolbar">
+          <button id="open" type="button">
+            <i class="folder"></i><u>O</u>pen JSON…
+          </button>
+          <input
+            id="animation-upload"
+            type="file"
+            accept=".json,application/json"
+            multiple
+            hidden
+          />
+          <label
+            ><i class="search"></i
+            ><input
+              type="search"
+              id="search"
+              placeholder="Search"
+              aria-label="Search animations"
+          /></label>
+        </div>
         <div id="sources" role="group" aria-label="Animation source">
           <button type="button" id="repo" aria-pressed="true">Repo</button>
           <button type="button" id="local" aria-pressed="false">
@@ -83,21 +145,51 @@
             Submissions
           </button>
         </div>
-        <input
-          type="search"
-          id="search"
-          placeholder="Search animations"
-          aria-label="Search animations"
-        />
-        <p id="notice" role="status"></p>
-        <div id="examples"></div>
+        <div id="examples" class="inset"></div>
         <button type="button" id="more" hidden>Load older submissions</button>
+        <p id="notice" role="status"></p>
       </section>
     </main>
+
     <footer>
-      <span>Files you open stay in this tab.</span>
-      <a href="%BASE_URL%geometry.json">LED geometry</a>
+      <div class="badges">
+        <span class="notepad"
+          ><i class="disk"></i><span>Made with<br /><b>NOTEPAD</b></span></span
+        >
+        <span class="hits"
+          >You are visitor #
+          <button id="counter" title="Check visitor statistics">
+            000250
+          </button></span
+        >
+        <span class="eyes"
+          ><span aria-hidden="true">◉◉</span
+          ><span>Best viewed<br />with both eyes</span></span
+        >
+      </div>
+      <p>
+        Files you open stay in this tab. &nbsp; | &nbsp;
+        <a href="%BASE_URL%geometry.json">LED geometry</a>
+      </p>
+      <p>© 1995–2026 Chris’s House &nbsp;·&nbsp; All lights reserved.</p>
     </footer>
+
+    <dialog id="message" aria-labelledby="caption" aria-describedby="details">
+      <div class="raised">
+        <div class="bar">
+          <strong id="caption"></strong>
+          <button aria-label="Close dialog" class="quit"></button>
+        </div>
+        <div class="body">
+          <i class="failure"></i>
+          <p id="details"></p>
+        </div>
+        <form method="dialog">
+          <button type="button" id="retry">Retry</button>
+          <button autofocus>OK</button>
+        </form>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

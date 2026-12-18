@@ -1,3 +1,4 @@
+import "./minimal";
 import { drawFrame, parseGeometry } from "./renderer";
 import { validateAnimation } from "./animation";
 import { play } from "./player";
@@ -24,12 +25,17 @@ const glow = document.querySelector<HTMLButtonElement>("#glow")!;
 function setExpanded(expanded: boolean) {
   document.body.classList.toggle("expanded", expanded);
   expand.setAttribute("aria-pressed", String(expanded));
-  expand.textContent = expanded ? "Collapse" : "Expand";
+  expand.title = expanded ? "Collapse" : "Expand";
+  expand.setAttribute("aria-label", expand.title);
 }
 expand.onclick = () =>
   setExpanded(expand.getAttribute("aria-pressed") !== "true");
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && document.body.classList.contains("expanded")) {
+  if (
+    event.key === "Escape" &&
+    !document.querySelector("dialog[open]") &&
+    document.body.classList.contains("expanded")
+  ) {
     setExpanded(false);
     expand.focus();
   }
@@ -122,6 +128,7 @@ async function select(entry: Entry) {
     function resume() {
       paused = false;
       toggle.textContent = "Pause";
+      toggle.classList.remove("paused");
       stop = play(playbackFps, () => {
         index = (index + 1) % frames.length;
         draw();
@@ -131,6 +138,7 @@ async function select(entry: Entry) {
       paused = true;
       stop();
       toggle.textContent = "Play";
+      toggle.classList.add("paused");
     }
     function setFps(next: number) {
       fpsInput.value = String(next);
@@ -285,6 +293,13 @@ const params = new URLSearchParams(location.search);
 const initial = initialEntry(params);
 if (initial) {
   browse(initial.source);
+  // Show the linked file in the list without scrolling the whole page on phones.
+  const selected = buttons.get(initial);
+  if (selected) {
+    const rows = Math.floor(list.clientHeight / selected.offsetHeight);
+    list.scrollTop =
+      selected.offsetTop - Math.floor(rows / 2) * selected.offsetHeight;
+  }
   select(initial);
 } else if (params.has("animation") || params.has("submission")) {
   browse("repo");
