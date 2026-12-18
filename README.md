@@ -16,7 +16,7 @@ To enhance the merriment of yourself and others, you must feed the Chrimbus disp
 {
   "version": 1, // don't change this
   "fps": 4, // frames per second
-  "frames": [], // add your frames here
+  "frames": [] // add your frames here
 }
 ```
 
@@ -80,10 +80,10 @@ Each frame is the same: it has 250 lights.
       [0, 255, 0],
       [255, 0, 0],
       [0, 255, 0],
-      [255, 0, 0],
+      [255, 0, 0]
       // Add 245 more pixels to complete the frame.
-    ],
-  ],
+    ]
+  ]
 }
 ```
 
@@ -103,7 +103,7 @@ If the animation goes on a bit longer, then it will be more festive. Back to our
       [0, 255, 0],
       [255, 0, 0],
       [0, 255, 0],
-      [255, 0, 0],
+      [255, 0, 0]
       // Add 245 more pixels to complete the frame.
     ],
     [
@@ -112,10 +112,10 @@ If the animation goes on a bit longer, then it will be more festive. Back to our
       [255, 0, 0],
       [0, 255, 0],
       [255, 0, 0],
-      [0, 255, 0],
+      [0, 255, 0]
       // Add 245 more pixels to complete the frame.
-    ],
-  ],
+    ]
+  ]
 }
 ```
 
