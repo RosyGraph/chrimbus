@@ -3,237 +3,66 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#10152d" />
     <title>Chrimbus</title>
-    <link rel="icon" type="image/webp" href="/src/fir.webp" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <svg aria-hidden="true" hidden>
-      <symbol id="icon-upload" viewBox="0 0 24 24">
-        <path
-          d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"
-        />
-      </symbol>
-      <symbol id="icon-link" viewBox="0 0 24 24">
-        <path
-          d="m10 7 2-2a5 5 0 0 1 7 7l-2 2m-3 3-2 2a5 5 0 0 1-7-7l2-2m2 5 6-6"
-        />
-      </symbol>
-      <symbol id="icon-expand" viewBox="0 0 24 24">
-        <path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5" />
-      </symbol>
-      <symbol id="icon-collapse" viewBox="0 0 24 24">
-        <path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5" />
-      </symbol>
-      <symbol id="icon-sun" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="4" />
-        <path
-          d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"
-        />
-      </symbol>
-      <symbol id="icon-chevron" viewBox="0 0 24 24">
-        <path d="m6 9 6 6 6-6" />
-      </symbol>
-      <symbol id="icon-check" viewBox="0 0 24 24">
-        <path d="m4 12 5 5 11-11" />
-      </symbol>
-      <symbol id="icon-speed" viewBox="0 0 24 24">
-        <path d="M3.6 18a10 10 0 1 1 16.8 0M12 4v3m-7 1 2 2m10-2-5 6" />
-        <circle cx="12" cy="14" r="1.5" />
-      </symbol>
-      <symbol id="icon-jump" viewBox="0 0 24 24">
-        <path d="M5 6v12l8-6zM14 6v12l8-6z" fill="currentColor" stroke="none" />
-      </symbol>
-      <symbol id="icon-heart" viewBox="0 0 24 24">
-        <path
-          d="M12 20.6C9.6 18.7 2 13.6 2 8.9A5.4 5.4 0 0 1 12 6a5.4 5.4 0 0 1 10 2.9c0 4.7-7.6 9.8-10 11.7Z"
-        />
-      </symbol>
-      <symbol id="icon-folder" viewBox="0 0 24 24">
-        <path
-          d="M2 18V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"
-        />
-      </symbol>
-      <symbol id="icon-grid" viewBox="0 0 24 24">
-        <rect x="3" y="3" width="7" height="7" rx="1" />
-        <rect x="14" y="3" width="7" height="7" rx="1" />
-        <rect x="3" y="14" width="7" height="7" rx="1" />
-        <rect x="14" y="14" width="7" height="7" rx="1" />
-      </symbol>
-      <symbol id="icon-search" viewBox="0 0 24 24">
-        <circle cx="10.5" cy="10.5" r="7" />
-        <path d="m16 16 5 5" />
-      </symbol>
-      <symbol id="icon-lock" viewBox="0 0 24 24">
-        <rect x="5" y="10" width="14" height="11" rx="2" />
-        <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1" />
-      </symbol>
-      <symbol id="icon-arrow" viewBox="0 0 24 24">
-        <path d="M6 18 18 6M7 6h11v11" />
-      </symbol>
-      <symbol id="icon-close" viewBox="0 0 24 24">
-        <path d="m6 6 12 12m0-12L6 18" />
-      </symbol>
-    </svg>
-
     <header>
-      <div class="wrap">
-        <h1>
-          <img class="fir" src="/src/fir.webp" alt="" />
-          <img class="logo" src="/src/logotype.webp" alt="Chrimbus" />
-        </h1>
-        <button id="open" class="action" type="button">
-          <svg aria-hidden="true">
-            <use href="#icon-upload" />
-          </svg>
-          Open JSON
-        </button>
-        <input
-          id="animation-upload"
-          type="file"
-          accept=".json,application/json"
-          multiple
-          hidden
-        />
-      </div>
+      <h1>Chrimbus</h1>
+      <button id="open" type="button">+ Open JSON</button>
+      <input
+        id="animation-upload"
+        type="file"
+        accept=".json,application/json"
+        multiple
+        hidden
+      />
     </header>
-    <main class="wrap">
-      <section id="player" aria-label="Animation preview">
-        <div class="now-playing">
-          <div id="selector">
-            <button
-              type="button"
-              id="active-icon"
-              class="cover"
-              hidden
-            ></button>
-            <button
-              id="browse"
-              type="button"
-              aria-haspopup="dialog"
-              aria-controls="library"
-              popovertarget="library"
-            >
-              <span class="details">
-                <span id="playing" aria-live="polite">Loading…</span>
-                <span id="stats"></span>
-              </span>
-              <svg class="chevron" aria-hidden="true">
-                <use href="#icon-chevron" />
-              </svg>
-            </button>
-          </div>
-          <button type="button" id="share" hidden>
-            <svg aria-hidden="true"><use href="#icon-link" /></svg>
-            <span aria-live="polite">Copy link</span>
+    <main>
+      <section aria-label="Animation preview">
+        <canvas
+          id="display"
+          width="810"
+          height="596"
+          aria-label="LED display"
+        ></canvas>
+        <div class="view-controls" role="group" aria-label="Display options">
+          <button type="button" id="expand" aria-pressed="false">Expand</button>
+          <button type="button" id="glow" aria-pressed="false" disabled>
+            Glow
           </button>
-        </div>
-        <div class="view-tools">
-          <span id="status">Preview</span>
-          <button
-            id="glow"
-            type="button"
-            aria-pressed="true"
-            title="Toggle LED glow"
-          >
-            <svg aria-hidden="true"><use href="#icon-sun" /></svg>
-            <span>Glow</span>
-          </button>
-          <button
-            id="expand"
-            type="button"
-            aria-label="Expand player"
-            title="Expand player (F)"
-          >
-            <svg aria-hidden="true"><use href="#icon-expand" /></svg>
-          </button>
-        </div>
-        <div class="screen">
-          <canvas
-            id="display"
-            width="882"
-            height="668"
-            aria-label="LED display"
-          ></canvas>
         </div>
         <div class="controls">
-          <button
-            id="speed"
-            type="button"
-            aria-haspopup="menu"
-            aria-controls="rates"
-            popovertarget="rates"
+          <button type="button" id="toggle" disabled>Pause</button>
+          <input
+            id="frame"
+            type="range"
+            min="0"
+            max="0"
+            value="0"
+            aria-label="Seek"
             disabled
-          >
-            <svg class="gauge" aria-hidden="true">
-              <use href="#icon-speed" />
-            </svg>
-            <span>Speed</span>
-            <strong>1×</strong>
-            <svg class="chevron" aria-hidden="true">
-              <use href="#icon-chevron" />
-            </svg>
-          </button>
-          <button
-            id="jump"
-            type="button"
-            aria-label="Skip ahead 10 seconds"
-            title="Skip ahead 10 seconds (→)"
+          />
+          <span id="clock"></span>
+        </div>
+        <div class="speed-controls">
+          <label for="fps">FPS</label>
+          <input
+            id="fps"
+            type="number"
+            min="1"
+            max="60"
+            step="1"
+            required
             disabled
-          >
-            <svg aria-hidden="true"><use href="#icon-jump" /></svg>+10s
+          />
+          <button type="button" id="reset-fps" disabled>Reset FPS</button>
+        </div>
+        <div class="now-playing">
+          <h2 id="playing" aria-live="polite">Loading…</h2>
+          <button type="button" id="share" aria-live="polite" hidden>
+            Copy link
           </button>
-          <div id="rates" popover role="menu" aria-label="Playback speed">
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked="false"
-              value="0"
-            >
-              Paused
-            </button>
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked="false"
-              value="0.5"
-            >
-              0.5×
-            </button>
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked="true"
-              value="1"
-            >
-              1×
-            </button>
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked="false"
-              value="1.5"
-            >
-              1.5×
-            </button>
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked="false"
-              value="2"
-            >
-              2×
-            </button>
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked="false"
-              value="4"
-            >
-              4×
-            </button>
-          </div>
         </div>
         <input
           id="link"
@@ -244,93 +73,30 @@
         />
         <p id="error" role="alert"></p>
       </section>
-      <div id="library" popover role="dialog" aria-label="Animation library">
-        <div class="shelf">
-          <div class="search">
-            <svg aria-hidden="true"><use href="#icon-search" /></svg>
-            <input
-              type="search"
-              id="search"
-              placeholder="Search animations"
-              aria-label="Search animations"
-              aria-keyshortcuts="/"
-            />
-            <span id="count" aria-label="Animation count"></span>
-          </div>
-          <div id="sources" role="group" aria-label="Animation source">
-            <button type="button" id="repo" aria-pressed="true">
-              <svg aria-hidden="true">
-                <use href="#icon-grid" /></svg
-              >Repo
-            </button>
-            <button type="button" id="shared" aria-pressed="false" hidden>
-              Submissions
-            </button>
-            <button type="button" id="favorites" aria-pressed="false">
-              <svg aria-hidden="true">
-                <use href="#icon-heart" /></svg
-              >Favorites
-            </button>
-            <button type="button" id="local" aria-pressed="false">
-              <svg aria-hidden="true">
-                <use href="#icon-folder" /></svg
-              >My files
-            </button>
-          </div>
+      <section id="library" aria-label="Animation library">
+        <div id="sources" role="group" aria-label="Animation source">
+          <button type="button" id="repo" aria-pressed="true">Repo</button>
+          <button type="button" id="local" aria-pressed="false">
+            My files
+          </button>
+          <button type="button" id="shared" aria-pressed="false" hidden>
+            Submissions
+          </button>
         </div>
+        <input
+          type="search"
+          id="search"
+          placeholder="Search animations"
+          aria-label="Search animations"
+        />
         <p id="notice" role="status"></p>
         <div id="examples"></div>
         <button type="button" id="more" hidden>Load older submissions</button>
-        <template id="row">
-          <div class="row">
-            <button type="button" class="cover"></button>
-            <button type="button" class="file-button">
-              <span class="info"
-                ><span class="name"></span><small></small
-              ></span>
-              <span class="bars" aria-hidden="true"
-                ><i></i><i></i><i></i><i></i
-              ></span>
-            </button>
-            <button type="button" class="heart">
-              <svg aria-hidden="true">
-                <use href="#icon-heart" />
-              </svg>
-            </button>
-          </div>
-        </template>
-      </div>
+      </section>
     </main>
-    <dialog
-      id="picker"
-      aria-labelledby="picker-title"
-      aria-describedby="icon-target icon-scope"
-    >
-      <form method="dialog">
-        <div class="picker-heading">
-          <div>
-            <h2 id="picker-title">Choose an icon</h2>
-            <p id="icon-target"></p>
-          </div>
-          <button aria-label="Close" type="submit">
-            <svg aria-hidden="true"><use href="#icon-close" /></svg>
-          </button>
-        </div>
-        <div class="choices"></div>
-        <div class="picker-footer">
-          <button id="reset-icon" type="button">Use default</button>
-          <span id="icon-scope"></span>
-        </div>
-      </form>
-    </dialog>
-    <footer class="wrap">
-      <span
-        ><svg aria-hidden="true"><use href="#icon-lock" /></svg>Files you open
-        stay in this tab.</span
-      >
-      <a href="%BASE_URL%geometry.json"
-        >LED geometry <svg aria-hidden="true"><use href="#icon-arrow" /></svg
-      ></a>
+    <footer>
+      <span>Files you open stay in this tab.</span>
+      <a href="%BASE_URL%geometry.json">LED geometry</a>
     </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>

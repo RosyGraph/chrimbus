@@ -1,7 +1,6 @@
 import { drawFrame, parseGeometry } from "./renderer";
 import { validateAnimation } from "./animation";
 import { play } from "./player";
-import { anchorMenu, setupSpeed } from "./menus";
 import {
   examples,
   galleryURL,
@@ -10,61 +9,44 @@ import {
   type Entry,
 } from "./library";
 import { updateShare } from "./share";
-import { titleFor } from "./labels";
-import { bindCover } from "./covers";
-import { favorites, isFavorite, toggleFavorite } from "./favorites";
 
-const button = (id: string) =>
-  document.querySelector<HTMLButtonElement>("#" + id)!;
 const canvas = document.querySelector<HTMLCanvasElement>("#display")!;
 const ctx = canvas.getContext("2d")!;
 const title = document.querySelector<HTMLElement>("#playing")!;
 const error = document.querySelector<HTMLElement>("#error")!;
-const stats = document.querySelector<HTMLElement>("#stats")!;
-const status = document.querySelector<HTMLElement>("#status")!;
-const speed = button("speed");
-const panel = document.querySelector<HTMLElement>("#library")!;
-const jump = button("jump");
-const activeIcon = button("active-icon");
-const expand = button("expand");
-const glow = button("glow");
+const toggle = document.querySelector<HTMLButtonElement>("#toggle")!;
+const frame = document.querySelector<HTMLInputElement>("#frame")!;
+const clock = document.querySelector<HTMLElement>("#clock")!;
+const fpsInput = document.querySelector<HTMLInputElement>("#fps")!;
+const resetFps = document.querySelector<HTMLButtonElement>("#reset-fps")!;
+const expand = document.querySelector<HTMLButtonElement>("#expand")!;
+const glow = document.querySelector<HTMLButtonElement>("#glow")!;
+function setExpanded(expanded: boolean) {
+  document.body.classList.toggle("expanded", expanded);
+  expand.setAttribute("aria-pressed", String(expanded));
+  expand.textContent = expanded ? "Collapse" : "Expand";
+}
+expand.onclick = () =>
+  setExpanded(expand.getAttribute("aria-pressed") !== "true");
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && document.body.classList.contains("expanded")) {
+    setExpanded(false);
+    expand.focus();
+  }
+});
 const search = document.querySelector<HTMLInputElement>("#search")!;
 const list = document.querySelector<HTMLElement>("#examples")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
-const count = document.querySelector<HTMLElement>("#count")!;
-const row = document.querySelector<HTMLTemplateElement>("#row")!;
-const more = button("more");
+const more = document.querySelector<HTMLButtonElement>("#more")!;
 const upload = document.querySelector<HTMLInputElement>("#animation-upload")!;
 const sources = {
-  repo: button("repo"),
-  local: button("local"),
-  shared: button("shared"),
-  favorites: button("favorites"),
+  repo: document.querySelector<HTMLButtonElement>("#repo")!,
+  local: document.querySelector<HTMLButtonElement>("#local")!,
+  shared: document.querySelector<HTMLButtonElement>("#shared")!,
 };
-type Source = keyof typeof sources;
-// Put the seasonal shows first, then the rest of the collection by title.
-const featured = [
-  "v0-twinkly_snow",
-  "v0-candy_cane",
-  "v0-tree",
-  "v0-rainbow_wave",
-  "gentle-snowfall",
-  "v0-snow_accumulate",
-  "v0-04_star",
-  "v0-matrix_rain",
-  "gamer-rainbow",
-];
-const rank = (entry: Entry) => {
-  const i = featured.indexOf(entry.name);
-  return i < 0 ? featured.length : i;
-};
-const repo = [...examples].sort(
-  (a, b) =>
-    rank(a) - rank(b) ||
-    titleFor(a).localeCompare(titleFor(b), "en", { numeric: true }),
-);
-const library: Record<Entry["source"], Entry[]> = {
-  repo,
+type Source = Entry["source"];
+const library: Record<Source, Entry[]> = {
+  repo: examples,
   local: [],
   shared: [],
 };
@@ -77,14 +59,14 @@ let pageRequest: AbortController | undefined;
 let before: number | undefined;
 let pageError = "";
 let stop = () => {};
-let redraw = () => {};
-let rate = 1;
-let applySpeed = () => {};
-setupSpeed(speed, (value) => {
-  rate = value;
-  stop();
-  applySpeed();
-});
+
+function time(seconds: number) {
+  return (
+    Math.floor(seconds / 60) +
+    ":" +
+    String(Math.floor(seconds % 60)).padStart(2, "0")
+  );
+}
 
 async function geometryForDisplay() {
   const response = await fetch(`${import.meta.env.BASE_URL}geometry.json`);
@@ -99,22 +81,6 @@ function loadGeometry() {
     throw err;
   });
   return geometry;
-}
-
-function icon(
-  control: HTMLButtonElement,
-  name: string,
-  label: string,
-  key: string,
-) {
-  control.querySelector("use")!.setAttribute("href", `#icon-${name}`);
-  control.setAttribute("aria-label", label);
-  control.title = `${label} (${key})`;
-}
-
-function setPlaying(playing: boolean) {
-  document.body.classList.toggle("playing", playing);
-  status.textContent = playing ? "Looping" : "Paused";
 }
 
 async function select(entry: Entry) {
@@ -134,26 +100,70 @@ async function select(entry: Entry) {
     // Keep the current show running until its replacement validates.
     stop();
     current = entry;
-    title.textContent = titleFor(entry);
-    title.title = entry.name;
-    stats.textContent = `${frames[0].length} LEDs · ${fps} fps`;
-    activeIcon.hidden = false;
-    bindCover(activeIcon, entry, refreshIcons);
-    jump.disabled = speed.disabled = false;
+    title.textContent = entry.name;
+    frame.max = String(frames.length - 1);
+    frame.disabled = toggle.disabled = false;
     let index = 0;
-    redraw = () =>
-      drawFrame(ctx, frames[index], map, glow.ariaPressed === "true");
-    function advance(steps: number) {
-      index = (index + steps) % frames.length;
-      redraw();
+    let playbackFps = fps;
+    fpsInput.value = String(fps);
+    fpsInput.disabled = glow.disabled = false;
+    resetFps.disabled = true;
+    function draw() {
+      drawFrame(
+        ctx,
+        frames[index],
+        map,
+        glow.getAttribute("aria-pressed") === "true",
+      );
+      frame.value = String(index);
+      clock.textContent = `${time(index / playbackFps)} / ${time(frames.length / playbackFps)}`;
     }
-    applySpeed = () => {
-      setPlaying(rate > 0);
-      if (rate > 0) stop = play(fps * rate, advance);
+    let paused = false;
+    function resume() {
+      paused = false;
+      toggle.textContent = "Pause";
+      stop = play(playbackFps, () => {
+        index = (index + 1) % frames.length;
+        draw();
+      });
+    }
+    function pause() {
+      paused = true;
+      stop();
+      toggle.textContent = "Play";
+    }
+    function setFps(next: number) {
+      fpsInput.value = String(next);
+      resetFps.disabled = next === fps;
+      if (next === playbackFps) return;
+      playbackFps = next;
+      if (!paused) {
+        stop();
+        resume();
+      }
+      draw();
+    }
+    fpsInput.oninput = () => {
+      if (fpsInput.validity.valid) setFps(fpsInput.valueAsNumber);
     };
-    jump.onclick = () => advance(10 * fps);
-    redraw();
-    applySpeed();
+    fpsInput.onchange = () => {
+      fpsInput.value = String(playbackFps);
+    };
+    resetFps.onclick = () => setFps(fps);
+    glow.onclick = () => {
+      glow.setAttribute(
+        "aria-pressed",
+        String(glow.getAttribute("aria-pressed") !== "true"),
+      );
+      draw();
+    };
+    toggle.onclick = () => (paused ? resume() : pause());
+    frame.oninput = () => {
+      index = frame.valueAsNumber;
+      draw();
+    };
+    draw();
+    resume();
     updateShare(entry);
   } catch (err) {
     if (request.signal.aborted) return;
@@ -167,43 +177,15 @@ async function select(entry: Entry) {
   }
 }
 
-function sameEntry(entry: Entry, other?: Entry) {
-  return (
-    entry === other ||
-    (entry.source === "shared" &&
-      other?.source === "shared" &&
-      entry.id === other.id)
-  );
-}
-
-function matchesQuery(entry: Entry, query: string) {
+function matchesQuery(name: string, query: string) {
   const normalize = (s: string) => s.toLowerCase().replace(/[-_ ]+/g, " ");
-  return (
-    normalize(entry.name).includes(normalize(query)) ||
-    normalize(titleFor(entry)).includes(normalize(query))
-  );
-}
-
-// Keep the library and the larger icon in sync without reloading the show.
-function refreshIcons() {
-  if (current) bindCover(activeIcon, current, refreshIcons);
-  for (const [entry, control] of buttons) {
-    bindCover(
-      control.parentElement!.querySelector<HTMLButtonElement>(".cover")!,
-      entry,
-      refreshIcons,
-    );
-  }
+  return normalize(name).includes(normalize(query));
 }
 
 function renderList() {
-  const entries =
-    source === "favorites"
-      ? favorites(library.repo, library.shared)
-      : library[source];
+  const entries = library[source];
   const query = search.value.trim();
-  const matches = entries.filter((entry) => matchesQuery(entry, query));
-  count.textContent = String(matches.length);
+  const matches = entries.filter((entry) => matchesQuery(entry.name, query));
   const shared = source === "shared";
   more.hidden = !shared || !before;
   more.disabled = !!pageRequest;
@@ -211,88 +193,36 @@ function renderList() {
   else if (shared && pageError) notice.textContent = pageError;
   else if (shared && !entries.length)
     notice.textContent = "No submissions yet.";
-  else if (source === "favorites" && !entries.length)
-    notice.textContent = "Tap the heart next to an animation to save it here.";
-  else if (source === "local" && !entries.length)
-    notice.textContent =
-      "Open a JSON file to preview it here. Files stay in this tab.";
-  else if (!matches.length)
-    notice.textContent = "No matches. Try another search.";
-  else notice.textContent = "";
+  else if (source === "local" && !entries.length) {
+    notice.textContent = "Open one or more JSON files to preview them here.";
+  } else {
+    notice.textContent = `${matches.length} of ${entries.length} ${shared && before ? "loaded " : ""}animations`;
+  }
   buttons.clear();
-  const fragment = document.createDocumentFragment();
-  matches.forEach((entry, index) => {
-    const item = row.content.firstElementChild!.cloneNode(true) as HTMLElement;
-    const selectButton = item.querySelector<HTMLButtonElement>(".file-button")!;
-    const name = titleFor(entry);
-    selectButton.querySelector(".name")!.textContent = name;
-    selectButton.title = entry.name;
-    selectButton.onclick = () => {
-      panel.hidePopover();
-      select(entry);
-      if (canvas.getBoundingClientRect().top < 0) {
-        document.querySelector("#player")!.scrollIntoView({ block: "start" });
-      }
-    };
-    bindCover(
-      item.querySelector<HTMLButtonElement>(".cover")!,
-      entry,
-      refreshIcons,
-    );
-    const heart = item.querySelector<HTMLButtonElement>(".heart")!;
-    heart.setAttribute("aria-label", `Favorite ${name}`);
-    function syncHeart() {
-      heart.ariaPressed = String(isFavorite(entry));
-      heart.title =
-        heart.ariaPressed === "true"
-          ? "Remove from favorites"
-          : "Add to favorites";
-    }
-    syncHeart();
-    heart.onclick = () => {
-      toggleFavorite(entry);
-      if (source === "favorites") {
-        renderList();
-        const remaining = list.querySelectorAll<HTMLButtonElement>(".heart");
-        (remaining[index] ?? remaining[index - 1] ?? sources.favorites).focus();
-      } else syncHeart();
-    };
-    buttons.set(entry, selectButton);
-    fragment.append(item);
-  });
-  list.replaceChildren(fragment);
+  for (const entry of matches) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "file-button";
+    button.append(entry.name, document.createElement("small"));
+    button.onclick = () => select(entry);
+    buttons.set(entry, button);
+  }
+  list.replaceChildren(...buttons.values());
   updateSelection();
 }
 
 // Keep the focused button in place when a download finishes.
 function updateSelection() {
-  for (const [entry, control] of buttons) {
-    control.ariaPressed = String(sameEntry(entry, current));
-    control.querySelector("small")!.textContent = sameEntry(entry, pending)
-      ? "Loading…"
-      : (entry.status ?? "");
+  for (const [entry, button] of buttons) {
+    const selected =
+      entry === current ||
+      (entry.source === "shared" &&
+        current?.source === "shared" &&
+        entry.id === current.id);
+    button.setAttribute("aria-pressed", String(selected));
+    button.lastElementChild!.textContent =
+      entry === pending ? "Loading…" : (entry.status ?? "");
   }
-}
-
-// Only scroll the library. Keep the preview in view on narrow screens.
-function reveal(target: Entry) {
-  const item =
-    buttons.get(target) ??
-    list.querySelector<HTMLButtonElement>('.file-button[aria-pressed="true"]');
-  if (!item) return;
-  const viewport = list.getBoundingClientRect();
-  const bounds = item.getBoundingClientRect();
-  if (bounds.top >= viewport.top && bounds.bottom <= viewport.bottom) return;
-  // Start on a whole row and keep the selected animation visible.
-  let first = item.parentElement!;
-  while (
-    first.previousElementSibling &&
-    bounds.bottom - first.previousElementSibling.getBoundingClientRect().top <=
-      viewport.height
-  ) {
-    first = first.previousElementSibling as HTMLElement;
-  }
-  list.scrollTop += first.getBoundingClientRect().top - viewport.top;
 }
 
 async function loadPage(cursor?: number) {
@@ -321,8 +251,8 @@ async function loadPage(cursor?: number) {
 
 function browse(next: Source) {
   source = next;
-  for (const control of Object.values(sources)) {
-    control.ariaPressed = String(control === sources[next]);
+  for (const button of Object.values(sources)) {
+    button.setAttribute("aria-pressed", String(button === sources[next]));
   }
   search.value = "";
   list.scrollTop = 0;
@@ -330,26 +260,14 @@ function browse(next: Source) {
   else renderList();
 }
 
-anchorMenu(panel, document.querySelector<HTMLElement>("#selector")!, 420);
-panel.addEventListener("toggle", () => {
-  if (panel.matches(":popover-open") && current) reveal(current);
-});
-button("browse").onkeydown = (event) => {
-  if (event.key === "ArrowDown") {
-    event.preventDefault();
-    panel.showPopover();
-    search.focus();
-  }
-};
 sources.shared.hidden = !galleryURL;
-for (const key of Object.keys(sources) as Source[])
-  sources[key].onclick = () => browse(key);
+sources.repo.onclick = () => browse("repo");
+sources.local.onclick = () => browse("local");
+sources.shared.onclick = () => browse("shared");
 more.onclick = () => loadPage(before);
-search.oninput = () => {
-  list.scrollTop = 0;
-  renderList();
-};
-button("open").onclick = () => upload.click();
+search.oninput = renderList;
+document.querySelector<HTMLButtonElement>("#open")!.onclick = () =>
+  upload.click();
 upload.onchange = () => {
   const entries = Array.from(upload.files ?? [], (file): Entry => ({
     source: "local",
@@ -362,62 +280,6 @@ upload.onchange = () => {
   browse("local");
   select(entries[0]);
 };
-glow.onclick = () => {
-  glow.ariaPressed = String(glow.ariaPressed !== "true");
-  redraw();
-};
-let timer: number;
-function revealTools() {
-  document.body.classList.remove("idle");
-  clearTimeout(timer);
-  if (document.body.classList.contains("expanded")) {
-    timer = window.setTimeout(() => {
-      if (!document.querySelector(":popover-open"))
-        document.body.classList.add("idle");
-    }, 1800);
-  }
-}
-document.addEventListener("pointermove", revealTools);
-document.addEventListener("pointerdown", revealTools);
-document.addEventListener("keydown", revealTools);
-expand.onclick = () => {
-  const expanded = document.body.classList.toggle("expanded");
-  icon(
-    expand,
-    expanded ? "collapse" : "expand",
-    expanded ? "Exit expanded view" : "Expand player",
-    "F",
-  );
-  for (const el of document.querySelectorAll<HTMLElement>(
-    "header,footer,#library",
-  ))
-    el.inert = expanded;
-  revealTools();
-  if (expanded) expand.focus();
-};
-
-document.addEventListener("keydown", (event) => {
-  if (
-    event.altKey ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.target instanceof HTMLInputElement ||
-    document.querySelector("dialog[open], :popover-open")
-  )
-    return;
-  if (event.key === "Escape" && document.body.classList.contains("expanded"))
-    expand.click();
-  if (event.key === "ArrowRight" && !jump.disabled) {
-    event.preventDefault();
-    jump.click();
-  }
-  if (event.key === "f" && !event.repeat) expand.click();
-  if (event.key === "/" && !document.body.classList.contains("expanded")) {
-    event.preventDefault();
-    panel.showPopover();
-    search.focus();
-  }
-});
 
 const params = new URLSearchParams(location.search);
 const initial = initialEntry(params);
