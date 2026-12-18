@@ -52,14 +52,14 @@ export function drawFrame(
   ctx: CanvasRenderingContext2D,
   frame: AnimationSchema["frames"][number],
   geometry: Geometry,
+  glow = false,
 ) {
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.shadowBlur = glow ? 10 : 0;
   Object.values(geometry).forEach(([x, y], i) => {
     const pixel = frame[i];
-    fillCirc(
-      ctx,
-      x * MAX_X + LED_RADIUS,
-      y * MAX_Y + LED_RADIUS,
-      pixel,
-    );
+    if (glow) ctx.shadowColor = `rgb(${pixel.join(", ")})`;
+    fillCirc(ctx, x * MAX_X + LED_RADIUS, y * MAX_Y + LED_RADIUS, pixel);
   });
+  ctx.shadowBlur = 0;
 }

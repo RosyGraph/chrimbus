@@ -116,7 +116,31 @@ a {
 #toggle {
   width: 4.5rem;
 }
+.view-controls,
+.speed-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.view-controls {
+  margin-top: 0.75rem;
+}
+.speed-controls {
+  margin-bottom: 0.75rem;
+}
+#fps {
+  width: 5rem;
+}
+.expanded main {
+  grid-template-columns: minmax(0, 1fr);
+}
+.expanded #library {
+  display: none;
+}
+
 .now-playing {
+  flex-wrap: wrap;
   justify-content: space-between;
 }
 #share {
@@ -165,6 +189,9 @@ a {
   main {
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
+  }
+  #sources {
+    flex-wrap: wrap;
   }
   #examples {
     flex-basis: clamp(12rem, 36vh, 24rem);

@@ -17,6 +17,23 @@ const error = document.querySelector<HTMLElement>("#error")!;
 const toggle = document.querySelector<HTMLButtonElement>("#toggle")!;
 const frame = document.querySelector<HTMLInputElement>("#frame")!;
 const clock = document.querySelector<HTMLElement>("#clock")!;
+const fpsInput = document.querySelector<HTMLInputElement>("#fps")!;
+const resetFps = document.querySelector<HTMLButtonElement>("#reset-fps")!;
+const expand = document.querySelector<HTMLButtonElement>("#expand")!;
+const glow = document.querySelector<HTMLButtonElement>("#glow")!;
+function setExpanded(expanded: boolean) {
+  document.body.classList.toggle("expanded", expanded);
+  expand.setAttribute("aria-pressed", String(expanded));
+  expand.textContent = expanded ? "Collapse" : "Expand";
+}
+expand.onclick = () =>
+  setExpanded(expand.getAttribute("aria-pressed") !== "true");
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && document.body.classList.contains("expanded")) {
+    setExpanded(false);
+    expand.focus();
+  }
+});
 const search = document.querySelector<HTMLInputElement>("#search")!;
 const list = document.querySelector<HTMLElement>("#examples")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
@@ -87,16 +104,25 @@ async function select(entry: Entry) {
     frame.max = String(frames.length - 1);
     frame.disabled = toggle.disabled = false;
     let index = 0;
+    let playbackFps = fps;
+    fpsInput.value = String(fps);
+    fpsInput.disabled = glow.disabled = false;
+    resetFps.disabled = true;
     function draw() {
-      drawFrame(ctx, frames[index], map);
+      drawFrame(
+        ctx,
+        frames[index],
+        map,
+        glow.getAttribute("aria-pressed") === "true",
+      );
       frame.value = String(index);
-      clock.textContent = `${time(index / fps)} / ${time(frames.length / fps)}`;
+      clock.textContent = `${time(index / playbackFps)} / ${time(frames.length / playbackFps)}`;
     }
     let paused = false;
     function resume() {
       paused = false;
       toggle.textContent = "Pause";
-      stop = play(fps, () => {
+      stop = play(playbackFps, () => {
         index = (index + 1) % frames.length;
         draw();
       });
@@ -106,6 +132,31 @@ async function select(entry: Entry) {
       stop();
       toggle.textContent = "Play";
     }
+    function setFps(next: number) {
+      fpsInput.value = String(next);
+      resetFps.disabled = next === fps;
+      if (next === playbackFps) return;
+      playbackFps = next;
+      if (!paused) {
+        stop();
+        resume();
+      }
+      draw();
+    }
+    fpsInput.oninput = () => {
+      if (fpsInput.validity.valid) setFps(fpsInput.valueAsNumber);
+    };
+    fpsInput.onchange = () => {
+      fpsInput.value = String(playbackFps);
+    };
+    resetFps.onclick = () => setFps(fps);
+    glow.onclick = () => {
+      glow.setAttribute(
+        "aria-pressed",
+        String(glow.getAttribute("aria-pressed") !== "true"),
+      );
+      draw();
+    };
     toggle.onclick = () => (paused ? resume() : pause());
     frame.oninput = () => {
       index = frame.valueAsNumber;

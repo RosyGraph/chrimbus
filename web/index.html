@@ -26,6 +26,12 @@
           height="596"
           aria-label="LED display"
         ></canvas>
+        <div class="view-controls" role="group" aria-label="Display options">
+          <button type="button" id="expand" aria-pressed="false">Expand</button>
+          <button type="button" id="glow" aria-pressed="false" disabled>
+            Glow
+          </button>
+        </div>
         <div class="controls">
           <button type="button" id="toggle" disabled>Pause</button>
           <input
@@ -38,6 +44,19 @@
             disabled
           />
           <span id="clock"></span>
+        </div>
+        <div class="speed-controls">
+          <label for="fps">FPS</label>
+          <input
+            id="fps"
+            type="number"
+            min="1"
+            max="60"
+            step="1"
+            required
+            disabled
+          />
+          <button type="button" id="reset-fps" disabled>Reset FPS</button>
         </div>
         <div class="now-playing">
           <h2 id="playing" aria-live="polite">Loading…</h2>
