@@ -41,21 +41,15 @@ An individual pixel (light) has three _channels_ (just like your old TV).
 The _largest_ value a channel can hold is 255 and the _smallest_ value a channel can hold is 0.
 
 <details>
-<summary>Consider a pixel of `[255, 0, 0]`. What color does it show?</summary>
+<summary>Consider a pixel of [255, 0, 0]. What color does it show?</summary>
 
 RED.
 </details>
 
 <details>
-<summary>How about `[255, 255, 0]`?</summary>
+<summary>How about [255, 255, 0]?</summary>
 
 YELLOW (light is additive)
-</details>
-
-<details>
-<summary>How about `[255, 0, 255]`?</summary>
-
-MAGENTA (light is additive)
 </details>
 
 <details>
@@ -66,7 +60,7 @@ MAGENTA (light is additive)
 
 ### Okay, now actually a Chrimbus frame
 
-There are 250 lights in my window. Look at the [basic example pattern](web/src/examples/basic.json)!
+There are 250 lights in my window. Look!
 
 Each frame is the same: it has 250 lights.
 
@@ -129,7 +123,7 @@ Visit the [Chrimbus visualizer](https://chrimbus.rosygraph.com) and upload the e
 
 The [geometry file](geometry/geometry.json) is the secret explorers' map.
 
-You may have noticed that the first pixel is near the bottom right of the display, and the last pixel is near the bottom left. But where are the top left and top right? The coordinates are approximate, so let's find the LEDs nearest those corners:
+You may have noticed that the first pixel is near the bottom right of the display, and the last pixel is near the bottom left. What about the top left and top right?
 
 ```python
 import json
