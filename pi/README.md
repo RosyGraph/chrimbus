@@ -54,9 +54,12 @@ players send guesses. The drawer selects the player who got it right to award
 one point and pass the drawing turn. Player tokens restore a session after a
 phone reconnects; disconnected players remain in the roster for five minutes.
 
-The game WebSocket and page share port `8766`. Drawing updates are sent to
-the LED playback worker. This first version keeps state in memory, so a Pi
-service restart ends the game. If the game page is opened from an HTTPS admin
+The game WebSocket and page share port `8766`. The canvas shows the 250 LED
+positions; the drawer can tap or drag across pixels and choose from five colors.
+Guesses are spoken aloud. The drawer awards a point to the player who guessed,
+or advances without a point when nobody guesses. Updates are sent to the LED
+playback worker. This first version keeps state in memory, so a Pi service
+restart ends the game. If the game page is opened from an HTTPS admin
 page, it is a separate top-level HTTP link to the Pi and may need the browser's
 usual local-network access permission.
 

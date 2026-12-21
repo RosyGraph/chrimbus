@@ -71,6 +71,7 @@ class GameManager:
             data = {"type": "state", "active": self.active, "pin": self.pin,
                     "players": [{"id": p["id"], "name": p["name"], "score": p["score"], "connected": p["connected"]}
                                 for p in self.players.values()],
+                    "pixels": [[i, list(color)] for i, color in enumerate(self.frame) if color != (0, 0, 0)],
                     "drawer": self.drawer}
             player_id = getattr(websocket, "player_id", None)
             if player_id == self.drawer:
@@ -84,23 +85,21 @@ class GameManager:
             except Exception:
                 pass
 
-    def draw(self, points):
+    def draw(self, indices):
         with self.lock:
-            if not self.active or not isinstance(points, list) or len(points) > 2000:
+            if not self.active or not isinstance(indices, list) or len(indices) > PIXEL_COUNT:
                 return
-            for point in points:
-                if not isinstance(point, list) or len(point) != 2:
+            allowed_colors = {(255, 255, 255), (255, 40, 40), (40, 220, 90), (50, 120, 255), (255, 210, 45)}
+            for entry in indices:
+                if not isinstance(entry, list) or len(entry) != 2:
                     continue
-                try:
-                    x, y = float(point[0]), float(point[1])
-                except (ValueError, TypeError):
-                    continue
-                if not (0 <= x <= 1 and 0 <= y <= 1):
-                    continue
-                for index in range(PIXEL_COUNT):
-                    px, py = self.geometry[str(index)]
-                    if (px - x) ** 2 + (py - y) ** 2 < 0.0018:
-                        self.frame[index] = (255, 255, 255)
+                index, color = entry
+                if (isinstance(index, int) and not isinstance(index, bool) and 0 <= index < PIXEL_COUNT
+                        and isinstance(color, list) and len(color) == 3
+                        and all(isinstance(channel, int) and not isinstance(channel, bool) for channel in color)):
+                    rgb = tuple(color)
+                    if rgb in allowed_colors:
+                        self.frame[index] = rgb
             set_game_frame(self.frame)
 
     async def handler(self, websocket):
@@ -147,29 +146,39 @@ class GameManager:
                     await websocket.send(json.dumps({"type": "joined", "token": player_id}))
                     await self.broadcast()
                 elif player_id in self.players and kind == "draw" and player_id == self.drawer:
-                    self.draw(message.get("points", []))
+                    pixels = message.get("pixels", [])
+                    if not isinstance(pixels, list) or len(pixels) > PIXEL_COUNT:
+                        continue
                     if message.get("clear"):
                         with self.lock:
                             self.frame = [(0, 0, 0)] * PIXEL_COUNT
                             set_game_frame(self.frame)
-                    payload = json.dumps({"type": "draw", "clear": bool(message.get("clear")),
-                                          "points": message.get("points", [])[:2000]})
+                    else:
+                        self.draw(pixels)
+                    payload = json.dumps({"type": "draw", "clear": bool(message.get("clear")), "pixels": pixels})
                     for connection in list(self.connections.values()):
                         if connection is not websocket:
                             try:
                                 await connection.send(payload)
                             except Exception:
                                 pass
-                elif player_id in self.players and kind == "guess":
-                    text = str(message.get("text", "")).strip()[:100]
-                    if text:
-                        await self.broadcast_guess(self.players[player_id]["name"], text)
                 elif player_id in self.players and kind == "award" and player_id == self.drawer:
                     winner = message.get("player")
                     with self.lock:
                         if winner in self.players and winner != self.drawer:
                             self.players[winner]["score"] += 1
                             self.drawer = winner
+                            prompts = [line.strip() for line in PROMPTS_FILE.read_text(encoding="utf-8").splitlines() if line.strip()]
+                            self.prompt = secrets.choice(prompts)
+                            self.frame = [(0, 0, 0)] * PIXEL_COUNT
+                            set_game_frame(self.frame)
+                            await self.broadcast_draw_clear()
+                    await self.broadcast()
+                elif player_id in self.players and kind == "no_guess" and player_id == self.drawer:
+                    with self.lock:
+                        player_ids = list(self.players)
+                        if player_ids:
+                            self.drawer = player_ids[(player_ids.index(player_id) + 1) % len(player_ids)]
                             prompts = [line.strip() for line in PROMPTS_FILE.read_text(encoding="utf-8").splitlines() if line.strip()]
                             self.prompt = secrets.choice(prompts)
                             self.frame = [(0, 0, 0)] * PIXEL_COUNT
@@ -194,16 +203,8 @@ class GameManager:
                         if self.drawer == player_id:
                             self.drawer = next(iter(self.players), None)
 
-    async def broadcast_guess(self, name, text):
-        payload = json.dumps({"type": "guess", "name": name, "text": text})
-        for websocket in list(self.connections.values()):
-            try:
-                await websocket.send(payload)
-            except Exception:
-                pass
-
     async def broadcast_draw_clear(self):
-        payload = json.dumps({"type": "draw", "clear": True, "points": []})
+        payload = json.dumps({"type": "draw", "clear": True, "pixels": []})
         for websocket in list(self.connections.values()):
             try:
                 await websocket.send(payload)
@@ -222,7 +223,10 @@ class GameServer:
         async def process_request(path, _headers):
             if path not in ("/", "/game"):
                 return None
-            body = (Path(__file__).resolve().parent / "game.html").read_bytes()
+            html = (Path(__file__).resolve().parent / "game.html").read_text(encoding="utf-8")
+            ordered_geometry = [self.manager.geometry[str(index)] for index in range(PIXEL_COUNT)]
+            html = html.replace("__PIXEL_GEOMETRY__", json.dumps(ordered_geometry, separators=(",", ":")))
+            body = html.encode("utf-8")
             return 200, [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body)))], body
 
         self.loop.run_until_complete(serve(self.manager.handler, self.host, self.port, ping_interval=20, ping_timeout=60, max_size=65536, process_request=process_request))
