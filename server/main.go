@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -13,19 +12,15 @@ import (
 	"time"
 
 	"chrimbus/server/spec"
-	_ "modernc.org/sqlite"
 )
 
-const defaultMaxQueuedPatterns = 5
 const defaultMaxPatternBytes int64 = 64 << 20
 const defaultPort = 8080
 const defaultDBPath = "chrimbus.db"
 
-var errPatternQueueFull = errors.New("pattern queue is full")
-
 type serverConfig struct {
 	publicGallery     bool
-	apiKey            string
+	apiKey            string // Retained for source compatibility; no longer authenticates submissions.
 	piAPIKey          string
 	maxQueuedPatterns int
 	maxPatternBytes   int64
@@ -36,20 +31,12 @@ type serverConfig struct {
 }
 
 func serverConfigFromEnv() (serverConfig, error) {
-	apiKey := os.Getenv("CHRIMBUS_API_KEY")
 	piAPIKey := os.Getenv("CHRIMBUS_PI_API_KEY")
-	if apiKey == "" || piAPIKey == "" {
-		return serverConfig{}, errors.New("CHRIMBUS_API_KEY and CHRIMBUS_PI_API_KEY must both be set")
-	}
-	if apiKey == piAPIKey {
-		return serverConfig{}, errors.New("CHRIMBUS_API_KEY and CHRIMBUS_PI_API_KEY must be different")
+	if piAPIKey == "" {
+		return serverConfig{}, errors.New("CHRIMBUS_PI_API_KEY must be set")
 	}
 	pepper := os.Getenv("CHRIMBUS_API_KEY_PEPPER")
 
-	maxQueuedPatterns, err := maxQueuedPatternsFromEnv()
-	if err != nil {
-		return serverConfig{}, err
-	}
 	maxPatternBytes, err := maxPatternBytesFromEnv()
 	if err != nil {
 		return serverConfig{}, err
@@ -64,9 +51,8 @@ func serverConfigFromEnv() (serverConfig, error) {
 	}
 	return serverConfig{
 		publicGallery:     os.Getenv("CHRIMBUS_PUBLIC_GALLERY") == "true",
-		apiKey:            apiKey,
 		piAPIKey:          piAPIKey,
-		maxQueuedPatterns: maxQueuedPatterns,
+		maxQueuedPatterns: defaultMaxQueuedPatterns,
 		maxPatternBytes:   maxPatternBytes,
 		port:              port,
 		dbPath:            dbPath,
@@ -124,71 +110,19 @@ func maxPatternBytesFromEnv() (int64, error) {
 	return maxBytes, nil
 }
 
-func openDB(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		return nil, err
-	}
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS patterns (
-			id INTEGER PRIMARY KEY,
-			animation TEXT NOT NULL,
-			pi_claimed_at DATETIME
-		)
-	`)
-	if err == nil {
-		_, err = db.Exec(`CREATE TABLE IF NOT EXISTS api_users (
-			id INTEGER PRIMARY KEY,
-			username TEXT NOT NULL UNIQUE,
-			key_salt BLOB NOT NULL,
-			key_nonce BLOB NOT NULL,
-			encrypted_key BLOB NOT NULL,
-			claim_hash BLOB,
-			claim_nonce BLOB,
-			encrypted_claim BLOB,
-			created_at INTEGER NOT NULL,
-			claim_expires_at INTEGER,
-			claimed_at INTEGER,
-			revoked_at INTEGER
-		)`)
-	}
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	return db, nil
-}
-
-func savePattern(db *sql.DB, animation *spec.Animation, maxQueued int) error {
-	encoded, err := json.Marshal(animation)
-	if err != nil {
-		return err
-	}
-
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	var queued int
-	if err := tx.QueryRow("SELECT COUNT(*) FROM patterns WHERE pi_claimed_at IS NULL").Scan(&queued); err != nil {
-		return err
-	}
-	if queued >= maxQueued {
-		return errPatternQueueFull
-	}
-	if _, err := tx.Exec("INSERT INTO patterns (animation) VALUES (?)", string(encoded)); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 func pattern(cfg serverConfig, db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		reqKey := req.Header.Get("Authorization")
-		if cfg.apiKey == "" || reqKey != "Bearer "+cfg.apiKey {
-			w.WriteHeader(http.StatusUnauthorized)
+		if len(cfg.apiKeyPepper) < 32 {
+			http.Error(w, "API key authentication is not configured", http.StatusServiceUnavailable)
+			return
+		}
+		author, authErr := authenticateSubmitter(req.Context(), cfg, db, req.Header.Get("Authorization"))
+		if authErr != nil {
+			if errors.Is(authErr, errInvalidSubmitter) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+			} else {
+				http.Error(w, "could not authenticate API key", http.StatusInternalServerError)
+			}
 			return
 		}
 		defer req.Body.Close()
@@ -203,9 +137,9 @@ func pattern(cfg serverConfig, db *sql.DB) http.HandlerFunc {
 			http.Error(w, "failed to read body", http.StatusBadRequest)
 			return
 		}
-		if err := savePattern(db, animation, cfg.maxQueuedPatterns); err != nil {
-			if errors.Is(err, errPatternQueueFull) {
-				http.Error(w, "pattern queue is full", http.StatusServiceUnavailable)
+		if err := savePattern(db, animation, author, cfg.maxQueuedPatterns); err != nil {
+			if errors.Is(err, errSubmissionRateLimit) {
+				http.Error(w, "submission rate limit exceeded", http.StatusTooManyRequests)
 				return
 			}
 			http.Error(w, "failed to save pattern", http.StatusInternalServerError)
@@ -222,26 +156,7 @@ func nextPattern(cfg serverConfig, db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		tx, err := db.BeginTx(req.Context(), nil)
-		if err != nil {
-			http.Error(w, "failed to claim pattern", http.StatusInternalServerError)
-			return
-		}
-		defer tx.Rollback()
-
-		var animation string
-		err = tx.QueryRowContext(req.Context(), `
-			UPDATE patterns
-			SET pi_claimed_at = CURRENT_TIMESTAMP
-			WHERE id = (
-				SELECT id FROM patterns
-				WHERE pi_claimed_at IS NULL
-				ORDER BY id
-				LIMIT 1
-			)
-			AND pi_claimed_at IS NULL
-			RETURNING animation
-		`).Scan(&animation)
+		animation, err := claimNextPattern(req.Context(), db)
 		if errors.Is(err, sql.ErrNoRows) {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -250,11 +165,6 @@ func nextPattern(cfg serverConfig, db *sql.DB) http.HandlerFunc {
 			http.Error(w, "failed to claim pattern", http.StatusInternalServerError)
 			return
 		}
-		if err := tx.Commit(); err != nil {
-			http.Error(w, "failed to claim pattern", http.StatusInternalServerError)
-			return
-		}
-
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(animation))

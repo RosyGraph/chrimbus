@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -22,6 +23,8 @@ import (
 const userClaimTTL = 24 * time.Hour
 
 var validUsername = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
+
+var errInvalidSubmitter = errors.New("invalid submitter API key")
 
 func deriveUserEncryptionKey(pepper, salt []byte) []byte {
 	mac := hmac.New(sha256.New, pepper)
@@ -80,6 +83,40 @@ func userAdminAuth(cfg serverConfig, w http.ResponseWriter, req *http.Request) b
 	}
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
 	return false
+}
+
+func authenticateSubmitter(ctx context.Context, cfg serverConfig, db *sql.DB, authorization string) (string, error) {
+	if !strings.HasPrefix(authorization, "Bearer ") || len(authorization) <= len("Bearer ") {
+		return "", errInvalidSubmitter
+	}
+	if db == nil || len(cfg.apiKeyPepper) < 32 {
+		return "", errors.New("API key authentication is not configured")
+	}
+	provided := []byte(strings.TrimPrefix(authorization, "Bearer "))
+	rows, err := db.QueryContext(ctx, `SELECT username,key_salt,key_nonce,encrypted_key FROM api_users
+		WHERE claimed_at IS NOT NULL AND revoked_at IS NULL`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var username string
+		var salt, nonce, encrypted []byte
+		if err := rows.Scan(&username, &salt, &nonce, &encrypted); err != nil {
+			return "", err
+		}
+		key, err := decryptSecret(cfg.apiKeyPepper, salt, nonce, encrypted)
+		if err != nil {
+			return "", err
+		}
+		if hmac.Equal(provided, key) {
+			return username, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return "", errInvalidSubmitter
 }
 
 func registerUserRoutes(mux *http.ServeMux, cfg serverConfig, db *sql.DB) {

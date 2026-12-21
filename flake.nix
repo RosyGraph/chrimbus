@@ -17,7 +17,8 @@
         typescript-language-server
       ];
       shellHook = ''
-        export CHRIMBUS_API_KEY=dev
+        export CHRIMBUS_PI_API_KEY=dev
+        export CHRIMBUS_API_KEY_PEPPER=chrimbus-local-development-pepper-keep-private
       '';
     };
   };

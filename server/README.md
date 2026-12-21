@@ -6,22 +6,33 @@ port `8080` when `PORT` is unset.
 
 To persist the SQLite queue across deployments, attach a Railway volume at
 `/data` and set `CHRIMBUS_DB_PATH=/data/chrimbus.db`. Set the service healthcheck
-path to `/health`, and configure `CHRIMBUS_API_KEY`, `CHRIMBUS_PI_API_KEY`,
-and `CHRIMBUS_API_KEY_PEPPER` as separate Railway secrets. The pepper must be
+path to `/health`, and configure `CHRIMBUS_PI_API_KEY` and
+`CHRIMBUS_API_KEY_PEPPER` as Railway secrets. `CHRIMBUS_API_KEY` is no longer
+used to submit patterns. The pepper must be
 at least 32 characters, unique, and kept stable with the persistent database;
 it encrypts issued API keys and pending claim tokens.
 
 ## Pattern queue API
 
-`POST /pattern` requires `Authorization: Bearer <CHRIMBUS_API_KEY>`.
+`POST /pattern` requires an active, claimed per-user API key issued by the
+admin API. Each submission is attributed to the key's username.
 `GET /pattern` requires `Authorization: Bearer <CHRIMBUS_PI_API_KEY>`; keep
 this key only on the Pi.
 
-- `POST /pattern` accepts an animation JSON document and queues it, returning
-  `201 Created` when accepted.
-- `GET /pattern` returns and claims the oldest queued animation as JSON, or
-  `204 No Content` when the queue is empty. Claimed entries remain in SQLite
-  for history and no longer count toward the queue limit.
+- `POST /pattern` accepts an animation JSON document and returns `201 Created`
+  when accepted. Each username may submit 5 patterns per rolling hour. The
+  provisional queue holds at most 50 unclaimed patterns. At capacity, accepting
+  a new pattern evicts the oldest queued pattern from the author with the most
+  queued patterns; ties are broken by oldest pattern. Evicted submissions
+  remain in the history used by the gallery.
+- `GET /pattern` atomically claims and returns the oldest unclaimed provisional
+  animation as JSON, or returns `204 No Content` when the queue is empty.
+  Claimed entries remain in SQLite for history and no longer count toward the
+  provisional queue limit.
+
+The parade queue is stored separately and starts empty. Promotion and parade
+playback are handled by the manual Merrimentology Assembly workflow tracked in
+[#58](https://github.com/RosyGraph/chrimbus/issues/58).
 
 The Pi can poll for the next animation with:
 
