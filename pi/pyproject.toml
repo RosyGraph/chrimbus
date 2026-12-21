@@ -13,3 +13,15 @@ dependencies = [
     "rpi-ws281x",
     "websockets>=12,<14",
 ]
+
+[tool.setuptools]
+py-modules = [
+    "control_server",
+    "diagnostic",
+    "game_server",
+    "generate_api_key",
+    "parade_examples",
+    "play_animation",
+    "playback",
+    "railway_client",
+]
