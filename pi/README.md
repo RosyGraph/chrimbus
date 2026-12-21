@@ -70,11 +70,13 @@ usual local-network access permission.
 
 ## Pixel Telephone
 
-The admin panel can start Pixel Telephone, show its PIN and QR code, start the
-timed rounds after at least two players join, reveal each chain, or end the
-game. Only one Pi game runs at a time. Pixel Telephone has six rounds: players
-write initial prompts, then alternate drawing and describing for 30-second
-writing and 60-second drawing rounds, each preceded by a 3, 2, 1, GO! countdown.
+The admin panel can start Pixel Telephone, show its PIN and QR code, reveal
+each chain, or end the game. After at least two players join, the first player
+in the lobby can start the timed rounds from their phone; the admin panel can
+also start them. Only one Pi game runs at a time. Pixel Telephone has five phases:
+write a prompt, draw it, describe that drawing, draw the description, then
+describe that drawing. Writing lasts 30 seconds and drawing 60 seconds, each
+preceded by a 3, 2, 1, GO! countdown.
 A round advances early when every
 connected player submits. Each phone receives only its assigned chain entry
 until reveal. During the lobby, LEDs show the connected-player count; during

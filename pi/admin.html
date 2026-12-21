@@ -209,7 +209,7 @@
           qr.hidden = !active;
           status.replaceChildren();
           if (!active) { status.textContent = "No game running."; return; }
-          const phase = game.phase === "lobby" ? "lobby" : game.phase === "reveal" ? "reveal" : `round ${game.round} of 6`;
+          const phase = game.phase === "lobby" ? "lobby" : game.phase === "reveal" ? "reveal" : `round ${game.round} of ${game.total_rounds}`;
           status.append(document.createTextNode(`PIN: ${game.pin} · ${game.players.length} players · ${phase} · `));
           const link = document.createElement("a");
           link.href = `http://${location.hostname}:${game.port || 8766}/telephone?pin=${encodeURIComponent(game.pin)}`;

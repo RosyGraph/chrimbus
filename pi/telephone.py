@@ -12,7 +12,7 @@ from playback import PIXEL_COUNT, enqueue_game, request_stop, set_game_frame
 
 
 GEOMETRY_FILE = Path(__file__).resolve().parents[1] / "geometry/geometry.json"
-ROUND_TYPES = ("write", "draw", "write", "draw", "write", "draw")
+ROUND_TYPES = ("write", "draw", "write", "draw", "write")
 ROUND_SECONDS = {"write": 30, "draw": 60}
 ALLOWED_COLORS = {(255, 255, 255), (255, 40, 40), (40, 220, 90), (50, 120, 255), (255, 210, 45)}
 DIGITS = {
@@ -119,7 +119,8 @@ class TelephoneManager:
     def status(self):
         with self.lock:
             return {"active": self.active, "pin": self.pin, "port": self.port,
-                    "phase": self.phase, "round": self.round_index + 1 if self.phase != "reveal" else 6,
+                    "phase": self.phase, "round": self.round_index + 1 if self.phase != "reveal" else len(ROUND_TYPES),
+                    "total_rounds": len(ROUND_TYPES),
                     "players": [{"id": p["id"], "name": p["name"], "connected": p["connected"]}
                                 for p in self.players.values()],
                     "chains": len(self.chains), "revealed": self.reveal_index + 1}
@@ -156,17 +157,52 @@ class TelephoneManager:
         set_game_frame(frame)
 
     def _draw_number(self, frame, number, color):
-        self._draw_text(frame, str(max(0, number))[-3:], color)
+        text = str(max(0, number))
+        if len(text) > 2:
+            self._draw_text(frame, text[-3:], color)
+            return
+        segments = {
+            "0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd",
+            "4": "fgbc", "5": "afgcd", "6": "afgecd", "7": "abc",
+            "8": "abcdefg", "9": "abfgcd",
+        }
+        width = 7 * len(text) + max(0, len(text) - 1)
+        start_x = (17 - width) // 2
+        active = set()
+        for digit_index, digit in enumerate(text):
+            x0 = start_x + digit_index * 8
+            seg = set(segments[digit])
+            if "a" in seg:
+                active.update((x, 0) for x in range(x0 + 1, x0 + 6))
+            if "b" in seg:
+                active.update((x0 + 6, y) for y in range(1, 5))
+            if "c" in seg:
+                active.update((x0 + 6, y) for y in range(6, 10))
+            if "d" in seg:
+                active.update((x, 10) for x in range(x0 + 1, x0 + 6))
+            if "e" in seg:
+                active.update((x0, y) for y in range(6, 10))
+            if "f" in seg:
+                active.update((x0, y) for y in range(1, 5))
+            if "g" in seg:
+                active.update((x, 5) for x in range(x0 + 1, x0 + 6))
+        for index in range(PIXEL_COUNT):
+            x, y = self.geometry[str(index)]
+            if (round(x * 16), round(y * 11)) in active:
+                frame[index] = color
 
     def _draw_text(self, frame, text, color):
-        start_x = (17 - (4 * len(text) - 1)) // 2
+        character_width = 3
+        character_gap = 2
+        text_width = character_width * len(text) + character_gap * (len(text) - 1)
+        start_x = (17 - text_width) // 2
         start_y = 3
         active = set()
         for digit_index, digit in enumerate(text):
             for row, line in enumerate(GLYPHS[digit]):
                 for column, value in enumerate(line):
                     if value == "1":
-                        active.add((start_x + digit_index * 4 + column, start_y + row))
+                        active.add((start_x + digit_index * (character_width + character_gap) + column, start_y + row))
         for index in range(PIXEL_COUNT):
             x, y = self.geometry[str(index)]
             cell = (round(x * 16), round(y * 11))
@@ -178,10 +214,15 @@ class TelephoneManager:
         submitted = [{"id": p["id"], "name": p["name"], "connected": p["connected"],
                       "submitted": p["id"] in self.submissions} for p in self.players.values()]
         state = {"type": "state", "active": self.active, "phase": self.phase,
-                 "round": min(self.round_index + 1, 6), "round_type": ROUND_TYPES[min(self.round_index, 5)],
+                 "round": min(self.round_index + 1, len(ROUND_TYPES)), "total_rounds": len(ROUND_TYPES),
+                 "round_type": ROUND_TYPES[min(self.round_index, len(ROUND_TYPES) - 1)],
                  "seconds_left": max(0, int(self.deadline - time.monotonic() + 0.999)) if self.deadline else 0,
                  "countdown": self.countdown_value,
-                 "players": submitted, "own_submitted": player_id in self.submissions}
+                 "players": submitted, "own_submitted": player_id in self.submissions,
+                 "can_start": (self.phase == "lobby" and bool(self.players)
+                               and player_id == next(iter(self.players))
+                               and sum(p["connected"] for p in self.players.values()) >= 2),
+                 "start_player": (self.players[next(iter(self.players))]["name"] if self.players else None)}
         if self.phase in ("write", "draw"):
             owner = self.assignments.get(player_id)
             chain = self.chains.get(owner, [])
@@ -267,7 +308,7 @@ class TelephoneManager:
                     item["author"] = self.players[player_id]["name"]
                 self.chains.setdefault(owner, []).append(item)
             self.submissions = {}
-            if self.round_index == 5:
+            if self.round_index == len(ROUND_TYPES) - 1:
                 self.phase = "reveal"
                 self.deadline = None
                 self.reveal_index = -1
@@ -362,6 +403,14 @@ class TelephoneManager:
                         self._display_frame()
                     await websocket.send(json.dumps({"type": "joined", "token": player_id}))
                     await self.broadcast()
+                elif player_id in self.players and kind == "begin":
+                    if not self.players or player_id != next(iter(self.players)):
+                        await websocket.send(json.dumps({"type": "error", "error": "only the first player can start the rounds"}))
+                        continue
+                    try:
+                        self.begin()
+                    except ValueError as error:
+                        await websocket.send(json.dumps({"type": "error", "error": str(error)}))
                 elif player_id in self.players and kind == "submit" and self.phase in ("write", "draw"):
                     item = self._normalize_submission(message)
                     if item is None or player_id in self.submissions:
