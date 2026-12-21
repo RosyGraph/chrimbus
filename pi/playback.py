@@ -27,6 +27,35 @@ STATE = {
     "mode": None,
     "skip_generation": 0,
 }
+GAME_FRAME_LOCK = threading.Lock()
+GAME_FRAME = [(0, 0, 0)] * PIXEL_COUNT
+
+
+def set_game_frame(frame):
+    """Publish one live game frame for the LED worker."""
+    if len(frame) != PIXEL_COUNT:
+        return
+    with GAME_FRAME_LOCK:
+        global GAME_FRAME
+        GAME_FRAME = [tuple(pixel) for pixel in frame]
+
+
+def enqueue_game():
+    global FALLBACK_SUPPRESSED
+    with COMMAND_LOCK:
+        stop_event = threading.Event()
+        with STATE_LOCK:
+            event = STATE["stop_event"]
+            if event is not None:
+                event.set()
+        try:
+            COMMANDS.get_nowait()
+        except queue.Empty:
+            pass
+        COMMANDS.put_nowait(("game", "pictionary", None, None, 1.0, stop_event))
+        with STATE_LOCK:
+            FALLBACK_SUPPRESSED = True
+            STATE.update(status="queued", current="pictionary", stop_event=stop_event, mode="game")
 
 
 def request_stop():
@@ -271,6 +300,13 @@ def playback_worker():
                                 break
                             if skip_requested:
                                 continue
+                elif kind == "game":
+                    while not stop_event.is_set():
+                        with GAME_FRAME_LOCK:
+                            frame = list(GAME_FRAME)
+                        pixels[:] = frame
+                        pixels.show()
+                        stop_event.wait(0.08)
                 elif kind == "remote_pattern":
                     frame_period = 1 / fps
                     deadline = time.monotonic()

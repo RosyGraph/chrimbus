@@ -3,6 +3,7 @@
 import base64
 import binascii
 import hmac
+import io
 import ipaddress
 import json
 import os
@@ -12,6 +13,7 @@ import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -33,6 +35,8 @@ from playback import (
     shutdown_playback,
 )
 from railway_client import poll_forever
+from game_server import GameManager, GameServer
+import segno
 
 
 MAX_REQUEST_BYTES = 16_384
@@ -150,7 +154,7 @@ def api_admin_request(path="", method="GET", payload=None):
 
 
 
-def make_handler(api_token, is_enabled=lambda: True):
+def make_handler(api_token, is_enabled=lambda: True, game_manager=None):
     class Handler(BaseHTTPRequestHandler):
         def _json(self, status, payload):
             body = json.dumps(payload).encode()
@@ -227,7 +231,32 @@ def make_handler(api_token, is_enabled=lambda: True):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if self.path not in ("/status", "/examples", "/schedule", "/admin/users/list"):
+            parsed_path = urlsplit(self.path)
+            if parsed_path.path == "/pictionary/qr.svg":
+                if not self._local_only() or not self._authorized():
+                    return
+                game = game_manager.status()
+                pin = parse_qs(parsed_path.query).get("pin", [""])[0]
+                if not game["active"] or pin != game["pin"]:
+                    self._json(404, {"error": "no active game"})
+                    return
+                hostname = urlsplit(f"//{self.headers.get('Host', '')}").hostname
+                if not hostname:
+                    self._json(400, {"error": "could not determine Pi hostname"})
+                    return
+                target = urlunsplit(("http", f"{hostname}:{game['port']}", "/", f"pin={pin}", ""))
+                image = segno.make(target, error="m")
+                output = io.BytesIO()
+                image.save(output, kind="svg", scale=5, border=2, dark="#12151b", light="#ffffff")
+                body = output.getvalue()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/svg+xml")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path not in ("/status", "/examples", "/schedule", "/admin/users/list", "/pictionary"):
                 self._json(404, {"error": "not found"})
                 return
             if self.path in ("/examples", "/schedule", "/admin/users/list") and not self._local_only():
@@ -237,6 +266,9 @@ def make_handler(api_token, is_enabled=lambda: True):
             if self.path == "/admin/users/list":
                 status, result = api_admin_request()
                 self._json(status, result)
+                return
+            if self.path == "/pictionary":
+                self._json(200, game_manager.status())
                 return
             if self.path == "/examples":
                 self._json(200, {"examples": [path.stem for path in sorted(EXAMPLES_DIR.glob("*.json"))]})
@@ -248,12 +280,21 @@ def make_handler(api_token, is_enabled=lambda: True):
             self._json(200, get_status())
 
         def do_POST(self):
-            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule", "/admin/users/create") and not re.fullmatch(r"/admin/users/[0-9]+/revoke", self.path):
+            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule", "/admin/users/create", "/pictionary/start", "/pictionary/end") and not re.fullmatch(r"/admin/users/[0-9]+/revoke", self.path):
                 self._json(404, {"error": "not found"})
                 return
             if (self.path == "/schedule" or self.path.startswith("/admin/users/")) and not self._local_only():
                 return
             if not self._authorized():
+                return
+            if self.path == "/pictionary/start":
+                try:
+                    self._json(202, game_manager.start())
+                except (OSError, ValueError) as error:
+                    self._json(400, {"error": str(error)})
+                return
+            if self.path == "/pictionary/end":
+                self._json(200, game_manager.end())
                 return
             if self.path == "/admin/users/create":
                 try:
@@ -400,6 +441,9 @@ def main():
 
     host = os.environ.get("CHRIMBUS_PI_HOST", "0.0.0.0")
     port = int(os.environ.get("CHRIMBUS_PI_PORT", "8765"))
+    game_host = os.environ.get("CHRIMBUS_GAME_HOST", "0.0.0.0")
+    game_port = int(os.environ.get("CHRIMBUS_GAME_PORT", "8766"))
+    game_websocket_port = int(os.environ.get("CHRIMBUS_GAME_WS_PORT", "8767"))
 
     def receive_remote_animation(animation):
         try:
@@ -434,12 +478,16 @@ def main():
         daemon=True,
     )
     schedule_monitor = threading.Thread(target=monitor_schedule, name="pi-schedule", daemon=True)
-    server = ThreadingHTTPServer((host, port), make_handler(token, is_enabled))
+    game_manager = GameManager(game_port)
+    game_server = GameServer(game_manager, game_host, game_port, game_websocket_port)
+    server = ThreadingHTTPServer((host, port), make_handler(token, is_enabled, game_manager))
 
     def handle_sigterm(signum, frame):
         raise KeyboardInterrupt
 
     print(f"Chrimbus Pi control listening on {host}:{port}")
+    print(f"Chrimbus Pictionary page listening on http://{game_host}:{game_port}", flush=True)
+    print(f"Chrimbus Pictionary WebSocket listening on {game_host}:{game_websocket_port}", flush=True)
     if OPERATING_WINDOW is None:
         print("Pi active window: all day", flush=True)
     else:
@@ -452,6 +500,7 @@ def main():
     try:
         signal.signal(signal.SIGTERM, handle_sigterm)
         worker.start()
+        game_server.start()
         if is_enabled():
             enqueue_fallback(is_enabled)
         railway_client.start()
@@ -462,6 +511,7 @@ def main():
     finally:
         shutdown_event.set()
         server.server_close()
+        game_server.stop()
         shutdown_playback(worker)
         if schedule_monitor.is_alive():
             schedule_monitor.join(timeout=1)
