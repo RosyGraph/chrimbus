@@ -18,6 +18,8 @@ ROUND_TYPES = ("write", "draw", "write", "draw", "write")
 ROUND_SECONDS = {"write": 30, "draw": 60}
 NUMBER_ANIMATIONS = ("rainbow", "red_green", "red_chase", "aurora")
 LED_TRANSITIONS = ("encounter_spiral", "checkerboard", "blinds", "diamond", "spiral")
+REVEAL_PROMPT_SECONDS = 3
+REVEAL_DRAWING_SECONDS = 8
 ALLOWED_COLORS = {(255, 255, 255), (255, 40, 40), (40, 220, 90), (50, 120, 255), (255, 210, 45)}
 DIGITS = {
     "0": ("111", "101", "101", "101", "111"), "1": ("010", "110", "010", "010", "111"),
@@ -63,6 +65,10 @@ class TelephoneManager:
         self.geometry = json.loads(GEOMETRY_FILE.read_text(encoding="utf-8"))["pixels"]
         self.reveal_generation = 0
         self.reveal_drawing_step = 0
+        self.reveal_item_index = -1
+        self.reveal_prompt_history = []
+        self.reveal_stage = None
+        self.reveal_complete = False
 
     def start(self):
         with self.lock:
@@ -81,6 +87,10 @@ class TelephoneManager:
             self.reveal_index = -1
             self.reveal_generation += 1
             self.reveal_drawing_step = 0
+            self.reveal_item_index = -1
+            self.reveal_prompt_history = []
+            self.reveal_stage = None
+            self.reveal_complete = False
             self.frame = [(0, 0, 0)] * PIXEL_COUNT
             self.timer_generation += 1
             set_game_frame(self.frame)
@@ -122,6 +132,10 @@ class TelephoneManager:
             self.reveal_index = -1
             self.reveal_generation += 1
             self.reveal_drawing_step = 0
+            self.reveal_item_index = -1
+            self.reveal_prompt_history = []
+            self.reveal_stage = None
+            self.reveal_complete = False
             self.frame = [(0, 0, 0)] * PIXEL_COUNT
             self.timer_generation += 1
             set_game_frame(self.frame)
@@ -283,16 +297,27 @@ class TelephoneManager:
             owner = self.assignments.get(player_id)
             chain = self.chains.get(owner, [])
             state["input"] = chain[-1] if chain else None
-        elif self.phase == "reveal" and self.reveal_index >= 0:
+        elif self.phase == "reveal" and self.reveal_complete:
             owners = list(self.chains)
-            revealed = []
-            for index, owner in enumerate(owners[:self.reveal_index + 1]):
+            all_chains = []
+            for index, owner in enumerate(owners):
                 chain = list(self.chains[owner])
-                revealed.append({"owner": owner,
-                                 "name": self.players.get(owner, {}).get("name", chain[0].get("author", "Player")),
-                                 "chain": chain, "index": index + 1, "total": len(owners)})
-            if revealed:
-                state["reveal"] = {**revealed[-1], "chains": revealed}
+                all_chains.append({"owner": owner,
+                                   "name": self.players.get(owner, {}).get("name", chain[0].get("author", "Player")),
+                                   "chain": chain, "index": index + 1, "total": len(owners)})
+            if all_chains:
+                state["reveal"] = {"mode": "summary", "index": len(all_chains),
+                                   "total": len(owners), "chains": all_chains}
+        elif self.phase == "reveal" and self.reveal_index >= 0:
+            owner = list(self.chains)[self.reveal_index]
+            chain = self.chains[owner]
+            item = chain[self.reveal_item_index] if 0 <= self.reveal_item_index < len(chain) else None
+            state["reveal"] = {"mode": "live", "owner": owner,
+                               "name": self.players.get(owner, {}).get("name", "Player"),
+                               "index": self.reveal_index + 1, "total": len(self.chains),
+                               "stage": self.reveal_stage,
+                               "prompts": list(self.reveal_prompt_history),
+                               "drawing": item if item and item["type"] == "draw" and not item.get("skipped") else None}
         return state
 
     async def _send_state(self, websocket):
@@ -487,29 +512,43 @@ class TelephoneManager:
                         or generation != self.reveal_generation):
                     return
                 self.reveal_index = index
-                chain = list(self.chains[owner])
-                self.reveal_drawing_step = 0 if chain and chain[0]["type"] == "draw" and not chain[0].get("skipped") else -1
-                self._display_frame()
-            await self.broadcast()
+                self.reveal_item_index = -1
+                self.reveal_prompt_history = []
+                self.reveal_stage = "prompt"
+                self.reveal_drawing_step = -1
             await self._cycle_reveal(owner, generation)
+        with self.lock:
+            if self.active and self.phase == "reveal" and generation == self.reveal_generation:
+                self.reveal_complete = True
+                self.reveal_stage = "summary"
+                self.reveal_drawing_step = -1
+                self._display_frame()
+        await self.broadcast()
 
     async def _cycle_reveal(self, owner, generation):
         chain = list(self.chains[owner])
-        drawing_step = 0 if chain and chain[0]["type"] == "draw" and not chain[0].get("skipped") else -1
+        drawing_step = -1
         for step, entry in enumerate(chain):
-            if step == 0:
-                await asyncio.sleep(4 if entry["type"] == "draw" and not entry.get("skipped") else 1.5)
-                continue
-            transition = LED_TRANSITIONS[step % len(LED_TRANSITIONS)]
-            await self._led_transition(generation, "reveal", transition)
+            if step:
+                transition = LED_TRANSITIONS[step % len(LED_TRANSITIONS)]
+                await self._led_transition(generation, "reveal", transition)
             with self.lock:
                 if not self.active or self.phase != "reveal" or generation != self.reveal_generation:
                     return
+                self.reveal_item_index = step
                 if entry["type"] == "draw" and not entry.get("skipped"):
                     drawing_step += 1
                     self.reveal_drawing_step = drawing_step
+                    self.reveal_stage = "drawing"
+                elif entry["type"] == "write":
+                    self.reveal_prompt_history.append({"text": entry.get("text", "No prompt was submitted"),
+                                                       "skipped": bool(entry.get("skipped"))})
+                    self.reveal_stage = "prompt"
+                else:
+                    self.reveal_stage = "drawing"
                 self._display_frame()
-            await asyncio.sleep(4 if entry["type"] == "draw" and not entry.get("skipped") else 1.5)
+            await self.broadcast()
+            await asyncio.sleep(REVEAL_DRAWING_SECONDS if entry["type"] == "draw" else REVEAL_PROMPT_SECONDS)
 
     async def handler(self, websocket):
         remote = websocket.remote_address

@@ -87,9 +87,10 @@ after GO follows the current phase’s style, cycling through a Gen 1 encounter
 spiral that sweeps out and back in, checkerboard, Venetian blinds, diamond,
 and a simpler spiral wipe. After the last phase, the LED reveal starts
 automatically after a 3, 2, 1, GO countdown and plays every chain in order.
-The previous drawing stays visible through text steps. Phones keep each chain
-visible as it plays, so the final client view contains every chain with its
-full sequence of prompts, drawings, and descriptions.
+Each prompt and drawing stays on screen for 3 and 8 seconds respectively. On
+phones, each chain plays live: quoted prompts accumulate with older prompts
+muted, and each drawing iris-reveals from black. Only the active chain appears
+during playback; once all chains finish, phones show the complete summary.
 
 - `POST /pattern` — JSON body: `{"example":"twink","brightness":0.6}`.
   Example names match case-insensitive substrings; exact names take priority.
