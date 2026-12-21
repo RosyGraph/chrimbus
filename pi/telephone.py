@@ -4,6 +4,7 @@ import asyncio
 import colorsys
 import ipaddress
 import json
+import math
 import secrets
 import threading
 import time
@@ -323,6 +324,7 @@ class TelephoneManager:
                 self._display_frame()
             await self.broadcast()
             await asyncio.sleep(1)
+        await self._led_transition(generation, "countdown", "pokeball")
         with self.lock:
             if not self.active or self.phase != "countdown" or generation != self.countdown_generation:
                 return
@@ -330,6 +332,55 @@ class TelephoneManager:
             self.phase = ROUND_TYPES[self.round_index]
             self._start_timer()
         await self.broadcast()
+
+    async def _led_transition(self, generation, source, style):
+        colors = ((255, 255, 255), (45, 220, 255), (255, 210, 45), (255, 45, 155))
+        for step in range(16):
+            with self.lock:
+                valid = (self.active and
+                         ((source == "countdown" and self.phase == "countdown" and generation == self.countdown_generation) or
+                          (source == "reveal" and self.phase == "reveal" and generation == self.reveal_generation)))
+                if not valid:
+                    return
+                progress = step / 15
+                frame = [(0, 0, 0)] * PIXEL_COUNT
+                for index in range(PIXEL_COUNT):
+                    x, y = self.geometry[str(index)]
+                    dx, dy = x - 0.5, y - 0.5
+                    radius = math.sqrt(dx * dx + dy * dy) / math.sqrt(0.5)
+                    cell_x, cell_y = round(x * 16), round(y * 11)
+                    if style == "pokeball":
+                        disc_radius = step / 15 * 0.72
+                        if math.sqrt(dx * dx + dy * dy) <= disc_radius:
+                            button_radius = math.sqrt(dx * dx + dy * dy)
+                            if button_radius < 0.075:
+                                frame[index] = (255, 255, 255)
+                            elif button_radius < 0.12 or abs(dy) < 0.035:
+                                frame[index] = (12, 12, 18)
+                            else:
+                                frame[index] = (245, 45, 55) if y < 0.5 else (245, 245, 255)
+                    elif style == "spiral":
+                        angle = (math.atan2(dy, dx) + 2 * math.pi) % (2 * math.pi)
+                        spiral = (radius + 0.28 * angle / (2 * math.pi)) / 1.28
+                        if spiral <= progress:
+                            band = int((angle / (2 * math.pi) * 5 + radius * 2) * 4 + step)
+                            frame[index] = colors[band % len(colors)]
+                    elif style == "starburst":
+                        angle = math.atan2(dy, dx)
+                        reach = radius + 0.09 * (1 + math.cos(angle * 10 + step * 0.25))
+                        visible = reach <= progress * 1.18
+                    elif style == "blinds":
+                        visible = (cell_y % 2 == step % 2) or abs(dy) * 2 <= progress
+                    elif style == "checkerboard":
+                        visible = ((cell_x + cell_y + step // 2) % 2 == 0) or radius <= progress
+                    else:  # Diamond iris
+                        visible = abs(dx) + abs(dy) <= progress
+                    if visible:
+                        band = (cell_x * 3 + cell_y * 5 + step) % len(colors)
+                        frame[index] = colors[band % len(colors)]
+                self.frame = frame
+                set_game_frame(frame)
+            await asyncio.sleep(0.06)
 
     async def _finish_round(self):
         with self.lock:
@@ -374,26 +425,39 @@ class TelephoneManager:
             if self.reveal_index + 1 >= total:
                 return {"done": True, "revealed": total}
             self.reveal_index += 1
-            self.reveal_drawing_step = 0
-            self._display_frame()
+            self.reveal_drawing_step = -1
             self.reveal_generation += 1
             generation = self.reveal_generation
             owner = list(self.chains)[self.reveal_index]
-            if self.loop is not None and any(entry["type"] == "draw" and not entry.get("skipped") for entry in self.chains[owner]):
+            chain = list(self.chains[owner])
+            if chain and chain[0]["type"] == "draw" and not chain[0].get("skipped"):
+                self.reveal_drawing_step = 0
+            self._display_frame()
+            if self.loop is not None and chain:
                 self.loop.create_task(self._cycle_reveal(owner, generation))
             result = {"done": False, "revealed": self.reveal_index + 1, "total": total}
         await self.broadcast()
         return result
 
     async def _cycle_reveal(self, owner, generation):
-        drawings = [entry for entry in self.chains[owner] if entry["type"] == "draw" and not entry.get("skipped")]
-        for step in range(1, len(drawings)):
-            await asyncio.sleep(4)
+        chain = list(self.chains[owner])
+        drawing_step = 0 if chain and chain[0]["type"] == "draw" and not chain[0].get("skipped") else -1
+        for step, entry in enumerate(chain):
+            if step == 0:
+                await asyncio.sleep(4 if entry["type"] == "draw" and not entry.get("skipped") else 1.5)
+                continue
+            transition_styles = ("spiral", "checkerboard", "blinds", "diamond", "starburst")
+            await self._led_transition(generation, "reveal", transition_styles[(step - 1) % len(transition_styles)])
             with self.lock:
                 if not self.active or self.phase != "reveal" or generation != self.reveal_generation:
                     return
-                self.reveal_drawing_step = step
+                if entry["type"] == "draw" and not entry.get("skipped"):
+                    drawing_step += 1
+                    self.reveal_drawing_step = drawing_step
+                else:
+                    self.reveal_drawing_step = -1
                 self._display_frame()
+            await asyncio.sleep(4 if entry["type"] == "draw" and not entry.get("skipped") else 1.5)
 
     async def handler(self, websocket):
         remote = websocket.remote_address
