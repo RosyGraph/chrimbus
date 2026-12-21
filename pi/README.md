@@ -40,10 +40,11 @@ after 24 hours. Generated keys are not yet accepted by API endpoints.
 
 ## Pictionary MVP
 
-The Pi control service starts a separate local-network Pictionary server on
-port `8766` by default. Set `CHRIMBUS_GAME_HOST` or `CHRIMBUS_GAME_PORT` to
-change its bind address or port. Install the Pi project dependencies to include
-the `websockets` package. Add one holiday prompt per line to
+The Pi control service starts a local-network Pictionary page on port `8766`
+and its WebSocket listener on port `8767` by default. Set `CHRIMBUS_GAME_HOST`,
+`CHRIMBUS_GAME_PORT`, or `CHRIMBUS_GAME_WS_PORT` to change the bind address or
+ports. Install the Pi project dependencies to include the `websockets` and
+`segno` packages. Add one holiday prompt per line to
 `pi/pictionary-prompts.txt`.
 
 From the admin panel, use **Start new game** to create a new six-digit PIN, or
@@ -55,8 +56,8 @@ players send guesses. The drawer selects the player who got it right to award
 one point and pass the drawing turn. Player tokens restore a session after a
 phone reconnects; disconnected players remain in the roster for five minutes.
 
-The game WebSocket and page share port `8766`. The canvas shows the 250 LED
-positions; the drawer can tap or drag across pixels and choose from five colors.
+The page and WebSocket use separate ports (`8766` and `8767`). The canvas shows
+the 250 LED positions; the drawer can tap or drag across pixels and choose from five colors.
 Guesses are spoken aloud. The drawer awards a point to the player who guessed,
 or advances without a point when nobody guesses. Updates are sent to the LED
 playback worker. This first version keeps state in memory, so a Pi service

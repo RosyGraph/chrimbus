@@ -443,6 +443,7 @@ def main():
     port = int(os.environ.get("CHRIMBUS_PI_PORT", "8765"))
     game_host = os.environ.get("CHRIMBUS_GAME_HOST", "0.0.0.0")
     game_port = int(os.environ.get("CHRIMBUS_GAME_PORT", "8766"))
+    game_websocket_port = int(os.environ.get("CHRIMBUS_GAME_WS_PORT", "8767"))
 
     def receive_remote_animation(animation):
         try:
@@ -478,14 +479,15 @@ def main():
     )
     schedule_monitor = threading.Thread(target=monitor_schedule, name="pi-schedule", daemon=True)
     game_manager = GameManager(game_port)
-    game_server = GameServer(game_manager, game_host, game_port)
+    game_server = GameServer(game_manager, game_host, game_port, game_websocket_port)
     server = ThreadingHTTPServer((host, port), make_handler(token, is_enabled, game_manager))
 
     def handle_sigterm(signum, frame):
         raise KeyboardInterrupt
 
     print(f"Chrimbus Pi control listening on {host}:{port}")
-    print(f"Chrimbus Pictionary listening on http://{game_host}:{game_port}", flush=True)
+    print(f"Chrimbus Pictionary page listening on http://{game_host}:{game_port}", flush=True)
+    print(f"Chrimbus Pictionary WebSocket listening on {game_host}:{game_websocket_port}", flush=True)
     if OPERATING_WINDOW is None:
         print("Pi active window: all day", flush=True)
     else:
