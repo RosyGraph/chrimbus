@@ -80,17 +80,16 @@ preceded by a 3, 2, 1, GO countdown.
 A round advances early when every
 connected player submits. Each phone receives only its assigned chain entry
 until reveal. During the lobby, LEDs show the connected-player count; during
-rounds, the large thin timer digits advance through rainbow, alternating red
-and green at 8 fps, a white and red chase, and an icy aurora shimmer on each
-successive phase. One submission indicator per player remains visible. The transition
-after GO follows the current phase’s style, cycling through a Gen 1 encounter
-spiral that sweeps out and back in, checkerboard, Venetian blinds, diamond,
-and a simpler spiral wipe. After the last phase, the LED reveal starts
+rounds, large thin timer digits use a moving rainbow. One submission indicator
+per player remains visible. The transition after GO cycles through a Gen 1
+encounter spiral that sweeps out and back in, checkerboard, Venetian blinds,
+diamond, and a simpler spiral wipe. After the last phase, the LED reveal starts
 automatically after a 3, 2, 1, GO countdown and plays every chain in order.
-Each prompt and drawing stays on screen for 3 and 8 seconds respectively. On
-phones, each chain plays live: quoted prompts accumulate with older prompts
-muted, and each drawing iris-reveals from black. Only the active chain appears
-during playback; once all chains finish, phones show the complete summary.
+During reveal, drawings stay on the LEDs through prompt steps; transitions
+play only when a new drawing appears. Each prompt and drawing stays on screen
+for 3 and 8 seconds respectively. Phones show only the active chain’s quoted
+prompts during playback, with earlier prompts muted. After all chains finish,
+phones show the complete summary with drawings.
 
 - `POST /pattern` — JSON body: `{"example":"twink","brightness":0.6}`.
   Example names match case-insensitive substrings; exact names take priority.

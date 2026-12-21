@@ -16,7 +16,6 @@ from playback import PIXEL_COUNT, enqueue_game, request_stop, set_game_frame
 GEOMETRY_FILE = Path(__file__).resolve().parents[1] / "geometry/geometry.json"
 ROUND_TYPES = ("write", "draw", "write", "draw", "write")
 ROUND_SECONDS = {"write": 30, "draw": 60}
-NUMBER_ANIMATIONS = ("rainbow", "red_green", "red_chase", "aurora")
 LED_TRANSITIONS = ("encounter_spiral", "checkerboard", "blinds", "diamond", "spiral")
 REVEAL_PROMPT_SECONDS = 3
 REVEAL_DRAWING_SECONDS = 8
@@ -65,7 +64,6 @@ class TelephoneManager:
         self.geometry = json.loads(GEOMETRY_FILE.read_text(encoding="utf-8"))["pixels"]
         self.reveal_generation = 0
         self.reveal_drawing_step = 0
-        self.reveal_item_index = -1
         self.reveal_prompt_history = []
         self.reveal_stage = None
         self.reveal_complete = False
@@ -87,7 +85,6 @@ class TelephoneManager:
             self.reveal_index = -1
             self.reveal_generation += 1
             self.reveal_drawing_step = 0
-            self.reveal_item_index = -1
             self.reveal_prompt_history = []
             self.reveal_stage = None
             self.reveal_complete = False
@@ -132,7 +129,6 @@ class TelephoneManager:
             self.reveal_index = -1
             self.reveal_generation += 1
             self.reveal_drawing_step = 0
-            self.reveal_item_index = -1
             self.reveal_prompt_history = []
             self.reveal_stage = None
             self.reveal_complete = False
@@ -228,21 +224,9 @@ class TelephoneManager:
             return
         animation_started = self.countdown_started if self.phase == "countdown" else self.round_started
         elapsed = time.monotonic() - (animation_started or time.monotonic())
-        style = NUMBER_ANIMATIONS[self.round_index % len(NUMBER_ANIMATIONS)]
         for position, led in enumerate(leds):
-            if style == "rainbow":
-                rgb = colorsys.hsv_to_rgb((position / len(leds) + elapsed * 0.3) % 1, 0.95, 1)
-                rgb = tuple(channel * 255 for channel in rgb)
-            elif style == "red_green":
-                green_first = int(abs(elapsed) * 8) % 2 == 1
-                is_green = (position % 2 == 0) == green_first
-                rgb = (40, 255, 70) if is_green else (255, 35, 35)
-            elif style == "red_chase":
-                rgb = (255, 255, 255) if position == int(abs(elapsed) * 4) % len(leds) else (255, 35, 35)
-            else:  # Aurora: a cool blue, teal, and violet shimmer
-                hue = (0.48 + 0.17 * ((position / len(leds) + elapsed * 0.07) % 1)) % 1
-                rgb = colorsys.hsv_to_rgb(hue, 0.75, 1)
-                rgb = tuple(channel * 255 for channel in rgb)
+            rgb = colorsys.hsv_to_rgb((position / len(leds) + elapsed * 0.3) % 1, 0.95, 1)
+            rgb = tuple(channel * 255 for channel in rgb)
             frame[led] = tuple(round(channel) for channel in rgb)
 
     def _draw_number(self, frame, number, color):
@@ -309,15 +293,8 @@ class TelephoneManager:
                 state["reveal"] = {"mode": "summary", "index": len(all_chains),
                                    "total": len(owners), "chains": all_chains}
         elif self.phase == "reveal" and self.reveal_index >= 0:
-            owner = list(self.chains)[self.reveal_index]
-            chain = self.chains[owner]
-            item = chain[self.reveal_item_index] if 0 <= self.reveal_item_index < len(chain) else None
-            state["reveal"] = {"mode": "live", "owner": owner,
-                               "name": self.players.get(owner, {}).get("name", "Player"),
-                               "index": self.reveal_index + 1, "total": len(self.chains),
-                               "stage": self.reveal_stage,
-                               "prompts": list(self.reveal_prompt_history),
-                               "drawing": item if item and item["type"] == "draw" and not item.get("skipped") else None}
+            state["reveal"] = {"mode": "live", "stage": self.reveal_stage,
+                               "prompts": list(self.reveal_prompt_history)}
         return state
 
     async def _send_state(self, websocket):
@@ -505,14 +482,11 @@ class TelephoneManager:
                 if (not self.active or self.phase != "reveal"
                         or generation != self.reveal_generation):
                     return
-            if index:
-                await self._led_transition(generation, "reveal", LED_TRANSITIONS[index % len(LED_TRANSITIONS)])
             with self.lock:
                 if (not self.active or self.phase != "reveal"
                         or generation != self.reveal_generation):
                     return
                 self.reveal_index = index
-                self.reveal_item_index = -1
                 self.reveal_prompt_history = []
                 self.reveal_stage = "prompt"
                 self.reveal_drawing_step = -1
@@ -529,13 +503,12 @@ class TelephoneManager:
         chain = list(self.chains[owner])
         drawing_step = -1
         for step, entry in enumerate(chain):
-            if step:
+            if entry["type"] == "draw" and not entry.get("skipped"):
                 transition = LED_TRANSITIONS[step % len(LED_TRANSITIONS)]
                 await self._led_transition(generation, "reveal", transition)
             with self.lock:
                 if not self.active or self.phase != "reveal" or generation != self.reveal_generation:
                     return
-                self.reveal_item_index = step
                 if entry["type"] == "draw" and not entry.get("skipped"):
                     drawing_step += 1
                     self.reveal_drawing_step = drawing_step
