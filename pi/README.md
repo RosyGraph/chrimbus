@@ -87,9 +87,11 @@ diamond, and a simpler spiral wipe. After the last phase, the LED reveal starts
 automatically after a 3, 2, 1, GO countdown and plays every chain in order.
 During reveal, drawings stay on the LEDs through prompt steps; transitions
 play only when a new drawing appears. Each prompt and drawing stays on screen
-for 3 and 8 seconds respectively. Phones show only the active chain’s quoted
-prompts during playback, with earlier prompts muted. After all chains finish,
-phones show the complete summary with drawings.
+for 3 and 8 seconds respectively. Phones show the active chain’s actions during
+playback: the starter said a quoted prompt, each player drew, and later writers
+guessed with quoted prompts; earlier actions are muted. After all chains finish,
+phones show the complete summary with drawings. The LEDs then loop over the
+drawings in reveal order, fading each in and out.
 
 - `POST /pattern` — JSON body: `{"example":"twink","brightness":0.6}`.
   Example names match case-insensitive substrings; exact names take priority.

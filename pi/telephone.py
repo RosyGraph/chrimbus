@@ -19,6 +19,8 @@ ROUND_SECONDS = {"write": 30, "draw": 60}
 LED_TRANSITIONS = ("encounter_spiral", "checkerboard", "blinds", "diamond", "spiral")
 REVEAL_PROMPT_SECONDS = 3
 REVEAL_DRAWING_SECONDS = 8
+SUMMARY_SLIDE_HOLD_SECONDS = 2.5
+SUMMARY_FADE_STEPS = 12
 ALLOWED_COLORS = {(255, 255, 255), (255, 40, 40), (40, 220, 90), (50, 120, 255), (255, 210, 45)}
 DIGITS = {
     "0": ("111", "101", "101", "101", "111"), "1": ("010", "110", "010", "010", "111"),
@@ -64,7 +66,7 @@ class TelephoneManager:
         self.geometry = json.loads(GEOMETRY_FILE.read_text(encoding="utf-8"))["pixels"]
         self.reveal_generation = 0
         self.reveal_drawing_step = 0
-        self.reveal_prompt_history = []
+        self.reveal_events = []
         self.reveal_stage = None
         self.reveal_complete = False
 
@@ -85,7 +87,7 @@ class TelephoneManager:
             self.reveal_index = -1
             self.reveal_generation += 1
             self.reveal_drawing_step = 0
-            self.reveal_prompt_history = []
+            self.reveal_events = []
             self.reveal_stage = None
             self.reveal_complete = False
             self.frame = [(0, 0, 0)] * PIXEL_COUNT
@@ -129,7 +131,7 @@ class TelephoneManager:
             self.reveal_index = -1
             self.reveal_generation += 1
             self.reveal_drawing_step = 0
-            self.reveal_prompt_history = []
+            self.reveal_events = []
             self.reveal_stage = None
             self.reveal_complete = False
             self.frame = [(0, 0, 0)] * PIXEL_COUNT
@@ -294,7 +296,7 @@ class TelephoneManager:
                                    "total": len(owners), "chains": all_chains}
         elif self.phase == "reveal" and self.reveal_index >= 0:
             state["reveal"] = {"mode": "live", "stage": self.reveal_stage,
-                               "prompts": list(self.reveal_prompt_history)}
+                               "events": list(self.reveal_events)}
         return state
 
     async def _send_state(self, websocket):
@@ -487,7 +489,7 @@ class TelephoneManager:
                         or generation != self.reveal_generation):
                     return
                 self.reveal_index = index
-                self.reveal_prompt_history = []
+                self.reveal_events = []
                 self.reveal_stage = "prompt"
                 self.reveal_drawing_step = -1
             await self._cycle_reveal(owner, generation)
@@ -498,6 +500,42 @@ class TelephoneManager:
                 self.reveal_drawing_step = -1
                 self._display_frame()
         await self.broadcast()
+        await self._summary_slideshow(generation)
+
+    async def _summary_slideshow(self, generation):
+        slides = []
+        for owner, chain in self.chains.items():
+            slides.extend(entry for entry in chain if entry["type"] == "draw" and not entry.get("skipped"))
+        if not slides:
+            return
+        frames = []
+        for entry in slides:
+            frame = [(0, 0, 0)] * PIXEL_COUNT
+            for pixel in entry.get("pixels", []):
+                if isinstance(pixel, list) and len(pixel) == 2:
+                    index, color = pixel
+                    if isinstance(index, int) and 0 <= index < PIXEL_COUNT and tuple(color) in ALLOWED_COLORS:
+                        frame[index] = tuple(color)
+            frames.append(frame)
+        while True:
+            for frame in frames:
+                for step in range(1, SUMMARY_FADE_STEPS + 1):
+                    with self.lock:
+                        if (not self.active or self.phase != "reveal" or not self.reveal_complete
+                                or generation != self.reveal_generation):
+                            return
+                        level = step / SUMMARY_FADE_STEPS
+                        set_game_frame([tuple(round(channel * level) for channel in pixel) for pixel in frame])
+                    await asyncio.sleep(0.05)
+                await asyncio.sleep(SUMMARY_SLIDE_HOLD_SECONDS)
+                for step in range(SUMMARY_FADE_STEPS - 1, -1, -1):
+                    with self.lock:
+                        if (not self.active or self.phase != "reveal" or not self.reveal_complete
+                                or generation != self.reveal_generation):
+                            return
+                        level = step / SUMMARY_FADE_STEPS
+                        set_game_frame([tuple(round(channel * level) for channel in pixel) for pixel in frame])
+                    await asyncio.sleep(0.05)
 
     async def _cycle_reveal(self, owner, generation):
         chain = list(self.chains[owner])
@@ -513,12 +551,18 @@ class TelephoneManager:
                     drawing_step += 1
                     self.reveal_drawing_step = drawing_step
                     self.reveal_stage = "drawing"
+                    self.reveal_events.append({"type": "draw", "author": entry.get("author", "Player"),
+                                               "action": "drew"})
                 elif entry["type"] == "write":
-                    self.reveal_prompt_history.append({"text": entry.get("text", "No prompt was submitted"),
-                                                       "skipped": bool(entry.get("skipped"))})
+                    self.reveal_events.append({"type": "write", "author": entry.get("author", "Player"),
+                                               "action": "said" if step == 0 else "guessed",
+                                               "text": entry.get("text", "No prompt was submitted"),
+                                               "skipped": bool(entry.get("skipped"))})
                     self.reveal_stage = "prompt"
                 else:
                     self.reveal_stage = "drawing"
+                    self.reveal_events.append({"type": "draw", "author": entry.get("author", "Player"),
+                                               "action": "did not submit a drawing", "skipped": True})
                 self._display_frame()
             await self.broadcast()
             await asyncio.sleep(REVEAL_DRAWING_SECONDS if entry["type"] == "draw" else REVEAL_PROMPT_SECONDS)
