@@ -413,7 +413,7 @@ def main():
 
     host = os.environ.get("CHRIMBUS_PI_HOST", "0.0.0.0")
     port = int(os.environ.get("CHRIMBUS_PI_PORT", "8765"))
-    game_host = os.environ.get("CHRIMBUS_GAME_HOST", host)
+    game_host = os.environ.get("CHRIMBUS_GAME_HOST", "0.0.0.0")
     game_port = int(os.environ.get("CHRIMBUS_GAME_PORT", "8766"))
 
     def receive_remote_animation(animation):
