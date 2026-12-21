@@ -17,7 +17,7 @@ GEOMETRY_FILE = Path(__file__).resolve().parents[1] / "geometry/geometry.json"
 ROUND_TYPES = ("write", "draw", "write", "draw", "write")
 ROUND_SECONDS = {"write": 30, "draw": 60}
 NUMBER_ANIMATIONS = ("rainbow", "red_green", "red_chase", "aurora")
-LED_TRANSITIONS = ("pokeball", "spiral", "checkerboard", "blinds", "diamond")
+LED_TRANSITIONS = ("encounter_spiral", "checkerboard", "blinds", "diamond", "spiral")
 ALLOWED_COLORS = {(255, 255, 255), (255, 40, 40), (40, 220, 90), (50, 120, 255), (255, 210, 45)}
 DIGITS = {
     "0": ("111", "101", "101", "101", "111"), "1": ("010", "110", "010", "010", "111"),
@@ -153,11 +153,13 @@ class TelephoneManager:
         elif self.phase in ("write", "draw"):
             seconds = max(0, int(self.deadline - time.monotonic() + 0.999)) if self.deadline else 0
             self._draw_round_number(frame, seconds)
+            digit_leds = set(self._number_leds(seconds))
+            available_leds = [index for index in range(PIXEL_COUNT) if index not in digit_leds]
             all_players = list(self.players.values())
             for i, player in enumerate(all_players):
                 target_x = (i + 1) / (len(all_players) + 1)
                 target_y = 0.9
-                led = min(range(PIXEL_COUNT), key=lambda n: (self.geometry[str(n)][0] - target_x) ** 2 + (self.geometry[str(n)][1] - target_y) ** 2)
+                led = min(available_leds, key=lambda n: (self.geometry[str(n)][0] - target_x) ** 2 + (self.geometry[str(n)][1] - target_y) ** 2)
                 frame[led] = ((40, 220, 90) if player["id"] in self.submissions else
                               (255, 210, 45) if player["connected"] else (255, 40, 40))
         elif self.phase == "reveal" and self.reveal_index >= 0:
@@ -374,14 +376,19 @@ class TelephoneManager:
 
     async def _led_transition(self, generation, source, style):
         colors = ((255, 255, 255), (45, 220, 255), (255, 210, 45), (255, 45, 155))
-        for step in range(16):
+        frame_count = 32 if style == "encounter_spiral" else 16
+        for step in range(frame_count):
             with self.lock:
                 valid = (self.active and
                          ((source == "countdown" and self.phase == "countdown" and generation == self.countdown_generation) or
                           (source == "reveal" and self.phase == "reveal" and generation == self.reveal_generation)))
                 if not valid:
                     return
-                progress = step / 15
+                if style == "encounter_spiral":
+                    spiral_step = step if step < 16 else 31 - step
+                    progress = spiral_step / 15
+                else:
+                    progress = step / 15
                 frame = [(0, 0, 0)] * PIXEL_COUNT
                 for index in range(PIXEL_COUNT):
                     x, y = self.geometry[str(index)]
@@ -389,21 +396,14 @@ class TelephoneManager:
                     radius = math.sqrt(dx * dx + dy * dy) / math.sqrt(0.5)
                     cell_x, cell_y = round(x * 16), round(y * 11)
                     visible = False
-                    if style == "pokeball":
-                        disc_radius = step / 15 * 0.72
-                        if math.sqrt(dx * dx + dy * dy) <= disc_radius:
-                            button_radius = math.sqrt(dx * dx + dy * dy)
-                            if button_radius < 0.075:
-                                frame[index] = (255, 255, 255)
-                            elif button_radius < 0.12 or abs(dy) < 0.035:
-                                frame[index] = (12, 12, 18)
-                            else:
-                                frame[index] = (245, 45, 55) if y < 0.5 else (245, 245, 255)
-                        continue
-                    elif style == "spiral":
+                    if style in ("spiral", "encounter_spiral"):
                         angle = (math.atan2(dy, dx) + 2 * math.pi) % (2 * math.pi)
                         spiral = (radius + 0.28 * angle / (2 * math.pi)) / 1.28
                         visible = spiral <= progress
+                        if style == "encounter_spiral" and visible:
+                            band = (int((angle / (2 * math.pi) * 6 + radius * 3) * 4) + step // 2) % len(colors)
+                            frame[index] = colors[band]
+                            continue
                     elif style == "blinds":
                         visible = (cell_y % 2 == step % 2) or abs(dy) * 2 <= progress
                     elif style == "checkerboard":
@@ -415,7 +415,7 @@ class TelephoneManager:
                         frame[index] = colors[band % len(colors)]
                 self.frame = frame
                 set_game_frame(frame)
-            await asyncio.sleep(0.06)
+            await asyncio.sleep(0.04 if style == "encounter_spiral" else 0.06)
 
     async def _finish_round(self):
         with self.lock:
@@ -469,10 +469,35 @@ class TelephoneManager:
                 self.reveal_drawing_step = 0
             self._display_frame()
             if self.loop is not None and chain:
-                self.loop.create_task(self._cycle_reveal(owner, generation))
+                self.loop.create_task(self._reveal_chain_flow(owner, generation))
             result = {"done": False, "revealed": self.reveal_index + 1, "total": total}
         await self.broadcast()
         return result
+
+    async def _reveal_chain_flow(self, owner, generation):
+        for value in ("3", "2", "1", "GO"):
+            started = time.monotonic()
+            while time.monotonic() - started < 1:
+                with self.lock:
+                    if (not self.active or self.phase != "reveal"
+                            or generation != self.reveal_generation):
+                        return
+                    frame = [(0, 0, 0)] * PIXEL_COUNT
+                    if value.isdigit():
+                        self._draw_round_number(frame, int(value))
+                    else:
+                        self._draw_go(frame)
+                    self.frame = frame
+                    set_game_frame(frame)
+                await asyncio.sleep(1 / 16)
+        with self.lock:
+            if (not self.active or self.phase != "reveal"
+                    or generation != self.reveal_generation):
+                return
+            chain = self.chains[owner]
+            self.reveal_drawing_step = 0 if chain and chain[0]["type"] == "draw" and not chain[0].get("skipped") else -1
+            self._display_frame()
+        await self._cycle_reveal(owner, generation)
 
     async def _cycle_reveal(self, owner, generation):
         chain = list(self.chains[owner])
@@ -489,8 +514,6 @@ class TelephoneManager:
                 if entry["type"] == "draw" and not entry.get("skipped"):
                     drawing_step += 1
                     self.reveal_drawing_step = drawing_step
-                else:
-                    self.reveal_drawing_step = -1
                 self._display_frame()
             await asyncio.sleep(4 if entry["type"] == "draw" and not entry.get("skipped") else 1.5)
 
