@@ -218,7 +218,7 @@ class TelephoneManager:
                 rgb = colorsys.hsv_to_rgb((position / len(leds) + elapsed * 0.3) % 1, 0.95, 1)
                 rgb = tuple(channel * 255 for channel in rgb)
             elif style == "red_green":
-                green_first = int(abs(elapsed)) % 2 == 1
+                green_first = int(abs(elapsed) * 8) % 2 == 1
                 is_green = (position % 2 == 0) == green_first
                 rgb = (40, 255, 70) if is_green else (255, 35, 35)
             elif style == "red_chase":
@@ -319,7 +319,7 @@ class TelephoneManager:
 
     async def _animate_display(self, generation):
         while True:
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(1 / 16)
             with self.lock:
                 if (not self.active or generation != self.timer_generation
                         or self.phase not in ("write", "draw")):
@@ -364,7 +364,7 @@ class TelephoneManager:
 
     async def _animate_countdown(self, generation, value):
         while True:
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(1 / 16)
             with self.lock:
                 if (not self.active or self.phase != "countdown"
                         or generation != self.countdown_generation
@@ -388,6 +388,7 @@ class TelephoneManager:
                     dx, dy = x - 0.5, y - 0.5
                     radius = math.sqrt(dx * dx + dy * dy) / math.sqrt(0.5)
                     cell_x, cell_y = round(x * 16), round(y * 11)
+                    visible = False
                     if style == "pokeball":
                         disc_radius = step / 15 * 0.72
                         if math.sqrt(dx * dx + dy * dy) <= disc_radius:
@@ -402,9 +403,7 @@ class TelephoneManager:
                     elif style == "spiral":
                         angle = (math.atan2(dy, dx) + 2 * math.pi) % (2 * math.pi)
                         spiral = (radius + 0.28 * angle / (2 * math.pi)) / 1.28
-                        if spiral <= progress:
-                            band = int((angle / (2 * math.pi) * 5 + radius * 2) * 4 + step)
-                            frame[index] = colors[band % len(colors)]
+                        visible = spiral <= progress
                     elif style == "blinds":
                         visible = (cell_y % 2 == step % 2) or abs(dy) * 2 <= progress
                     elif style == "checkerboard":

@@ -81,8 +81,8 @@ A round advances early when every
 connected player submits. Each phone receives only its assigned chain entry
 until reveal. During the lobby, LEDs show the connected-player count; during
 rounds, the large thin timer digits advance through rainbow, alternating red
-and green, a white and red chase, and an icy aurora shimmer on each successive
-phase. One submission indicator per player remains visible. The transition
+and green at 8 fps, a white and red chase, and an icy aurora shimmer on each
+successive phase. One submission indicator per player remains visible. The transition
 after GO follows the current phase’s style, cycling through Poké Ball, retro
 spiral, checkerboard, Venetian blinds, and diamond wipes. During reveal, the
 LEDs use the matching style for each chain step as the host advances chains
