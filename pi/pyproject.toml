@@ -12,6 +12,7 @@ dependencies = [
     "adafruit-circuitpython-neopixel",
     "rpi-ws281x",
     "websockets>=12,<14",
+    "segno>=1.6,<2",
 ]
 
 [tool.setuptools]

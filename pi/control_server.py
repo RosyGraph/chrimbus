@@ -3,6 +3,7 @@
 import base64
 import binascii
 import hmac
+import io
 import ipaddress
 import json
 import os
@@ -12,6 +13,7 @@ import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -34,6 +36,7 @@ from playback import (
 )
 from railway_client import poll_forever
 from game_server import GameManager, GameServer
+import segno
 
 
 MAX_REQUEST_BYTES = 16_384
@@ -224,6 +227,31 @@ def make_handler(api_token, is_enabled=lambda: True, game_manager=None):
                 self.send_response(200)
                 content_type = "text/html; charset=utf-8" if self.path in ("/admin", "/admin/users") else "text/css; charset=utf-8"
                 self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            parsed_path = urlsplit(self.path)
+            if parsed_path.path == "/pictionary/qr.svg":
+                if not self._local_only() or not self._authorized():
+                    return
+                game = game_manager.status()
+                pin = parse_qs(parsed_path.query).get("pin", [""])[0]
+                if not game["active"] or pin != game["pin"]:
+                    self._json(404, {"error": "no active game"})
+                    return
+                hostname = urlsplit(f"//{self.headers.get('Host', '')}").hostname
+                if not hostname:
+                    self._json(400, {"error": "could not determine Pi hostname"})
+                    return
+                target = urlunsplit(("http", f"{hostname}:{game['port']}", "/", f"pin={pin}", ""))
+                image = segno.make(target, error="m")
+                output = io.BytesIO()
+                image.save(output, kind="svg", scale=5, border=2, dark="#12151b", light="#ffffff")
+                body = output.getvalue()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/svg+xml")
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
