@@ -73,7 +73,8 @@ canvas {
 
 button,
 input,
-select {
+select,
+textarea {
   color: inherit;
   font: inherit;
   background: var(--bg);

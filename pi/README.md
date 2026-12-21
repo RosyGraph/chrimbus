@@ -68,6 +68,20 @@ restart ends the game. If the game page is opened from an HTTPS admin
 page, it is a separate top-level HTTP link to the Pi and may need the browser's
 usual local-network access permission.
 
+## Pixel Telephone
+
+The admin panel can start Pixel Telephone, show its PIN and QR code, start the
+timed rounds after at least two players join, reveal each chain, or end the
+game. Only one Pi game runs at a time. Pixel Telephone has six rounds: players
+write initial prompts, then alternate drawing and describing for 30-second
+writing and 60-second drawing rounds, each preceded by a 3, 2, 1, GO! countdown.
+A round advances early when every
+connected player submits. Each phone receives only its assigned chain entry
+until reveal. During the lobby, LEDs show the connected-player count; during
+rounds, they show the countdown and one submission indicator per player. During
+reveal, the host advances chains and their drawings cycle on the LEDs while
+players see each chain’s full sequence of prompts, drawings, and descriptions.
+
 - `POST /pattern` — JSON body: `{"example":"twink","brightness":0.6}`.
   Example names match case-insensitive substrings; exact names take priority.
   Unknown names return `404`; ambiguous names return `409` with matches.

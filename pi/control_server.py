@@ -1,5 +1,6 @@
 """Authenticated HTTP control for a single, LED-owning playback worker."""
 
+import asyncio
 import base64
 import binascii
 import hmac
@@ -37,6 +38,7 @@ from playback import (
 from railway_client import poll_forever
 from game_server import GameManager, GameServer
 import segno
+from telephone import TelephoneManager
 
 
 MAX_REQUEST_BYTES = 16_384
@@ -45,6 +47,7 @@ ADMIN_FILE = Path(__file__).resolve().parent / "admin.html"
 SURFACE_CSS_FILE = Path(__file__).resolve().parents[1] / "web/src/style.css"
 SCHEDULE_FILE = Path(__file__).resolve().parent / "admin-schedule.json"
 REPORTS_LOCK = threading.Lock()
+GAME_LIFECYCLE_LOCK = threading.Lock()
 API_ADMIN_URL = os.environ.get("CHRIMBUS_API_ADMIN_URL", "https://api.chrimbus.rosygraph.com/admin/users")
 OPERATING_WINDOW_LOCK = threading.Lock()
 OPERATING_WINDOW = None
@@ -154,7 +157,7 @@ def api_admin_request(path="", method="GET", payload=None):
 
 
 
-def make_handler(api_token, is_enabled=lambda: True, game_manager=None):
+def make_handler(api_token, is_enabled=lambda: True, game_manager=None, telephone_manager=None):
     class Handler(BaseHTTPRequestHandler):
         def _json(self, status, payload):
             body = json.dumps(payload).encode()
@@ -235,7 +238,12 @@ def make_handler(api_token, is_enabled=lambda: True, game_manager=None):
             if parsed_path.path == "/pictionary/qr.svg":
                 if not self._local_only() or not self._authorized():
                     return
-                game = game_manager.status()
+                game_type = parse_qs(parsed_path.query).get("game", ["pictionary"])[0]
+                manager = telephone_manager if game_type == "telephone" else game_manager
+                if game_type not in ("pictionary", "telephone"):
+                    self._json(400, {"error": "unknown game"})
+                    return
+                game = manager.status()
                 pin = parse_qs(parsed_path.query).get("pin", [""])[0]
                 if not game["active"] or pin != game["pin"]:
                     self._json(404, {"error": "no active game"})
@@ -244,7 +252,8 @@ def make_handler(api_token, is_enabled=lambda: True, game_manager=None):
                 if not hostname:
                     self._json(400, {"error": "could not determine Pi hostname"})
                     return
-                target = urlunsplit(("http", f"{hostname}:{game['port']}", "/", f"pin={pin}", ""))
+                path = "/telephone" if game_type == "telephone" else "/"
+                target = urlunsplit(("http", f"{hostname}:{game['port']}", path, f"pin={pin}", ""))
                 image = segno.make(target, error="m")
                 output = io.BytesIO()
                 image.save(output, kind="svg", scale=5, border=2, dark="#12151b", light="#ffffff")
@@ -256,7 +265,7 @@ def make_handler(api_token, is_enabled=lambda: True, game_manager=None):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if self.path not in ("/status", "/examples", "/schedule", "/admin/users/list", "/pictionary"):
+            if self.path not in ("/status", "/examples", "/schedule", "/admin/users/list", "/pictionary", "/telephone"):
                 self._json(404, {"error": "not found"})
                 return
             if self.path in ("/examples", "/schedule", "/admin/users/list") and not self._local_only():
@@ -270,6 +279,9 @@ def make_handler(api_token, is_enabled=lambda: True, game_manager=None):
             if self.path == "/pictionary":
                 self._json(200, game_manager.status())
                 return
+            if self.path == "/telephone":
+                self._json(200, telephone_manager.status())
+                return
             if self.path == "/examples":
                 self._json(200, {"examples": [path.stem for path in sorted(EXAMPLES_DIR.glob("*.json"))]})
                 return
@@ -280,7 +292,7 @@ def make_handler(api_token, is_enabled=lambda: True, game_manager=None):
             self._json(200, get_status())
 
         def do_POST(self):
-            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule", "/admin/users/create", "/pictionary/start", "/pictionary/end") and not re.fullmatch(r"/admin/users/[0-9]+/revoke", self.path):
+            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule", "/admin/users/create", "/pictionary/start", "/pictionary/end", "/telephone/start", "/telephone/begin", "/telephone/end", "/telephone/reveal/next") and not re.fullmatch(r"/admin/users/[0-9]+/revoke", self.path):
                 self._json(404, {"error": "not found"})
                 return
             if (self.path == "/schedule" or self.path.startswith("/admin/users/")) and not self._local_only():
@@ -289,12 +301,46 @@ def make_handler(api_token, is_enabled=lambda: True, game_manager=None):
                 return
             if self.path == "/pictionary/start":
                 try:
-                    self._json(202, game_manager.start())
+                    with GAME_LIFECYCLE_LOCK:
+                        telephone_manager.end()
+                        result = game_manager.start()
+                    self._json(202, result)
                 except (OSError, ValueError) as error:
                     self._json(400, {"error": str(error)})
                 return
             if self.path == "/pictionary/end":
-                self._json(200, game_manager.end())
+                with GAME_LIFECYCLE_LOCK:
+                    result = game_manager.end()
+                self._json(200, result)
+                return
+            if self.path == "/telephone/start":
+                try:
+                    with GAME_LIFECYCLE_LOCK:
+                        game_manager.end()
+                        result = telephone_manager.start()
+                    self._json(202, result)
+                except (OSError, ValueError) as error:
+                    self._json(400, {"error": str(error)})
+                return
+            if self.path == "/telephone/begin":
+                try:
+                    self._json(202, telephone_manager.begin())
+                except ValueError as error:
+                    self._json(409, {"error": str(error)})
+                return
+            if self.path == "/telephone/end":
+                with GAME_LIFECYCLE_LOCK:
+                    result = telephone_manager.end()
+                self._json(200, result)
+                return
+            if self.path == "/telephone/reveal/next":
+                try:
+                    if telephone_manager.loop is None:
+                        raise ValueError("game server is not ready")
+                    future = asyncio.run_coroutine_threadsafe(telephone_manager.reveal_next(), telephone_manager.loop)
+                    self._json(200, future.result(timeout=5))
+                except (ValueError, TimeoutError) as error:
+                    self._json(409, {"error": str(error)})
                 return
             if self.path == "/admin/users/create":
                 try:
@@ -479,15 +525,16 @@ def main():
     )
     schedule_monitor = threading.Thread(target=monitor_schedule, name="pi-schedule", daemon=True)
     game_manager = GameManager(game_port)
-    game_server = GameServer(game_manager, game_host, game_port, game_websocket_port)
-    server = ThreadingHTTPServer((host, port), make_handler(token, is_enabled, game_manager))
+    telephone_manager = TelephoneManager(game_port)
+    game_server = GameServer({"pictionary": game_manager, "telephone": telephone_manager}, game_host, game_port, game_websocket_port)
+    server = ThreadingHTTPServer((host, port), make_handler(token, is_enabled, game_manager, telephone_manager))
 
     def handle_sigterm(signum, frame):
         raise KeyboardInterrupt
 
     print(f"Chrimbus Pi control listening on {host}:{port}")
-    print(f"Chrimbus Pictionary page listening on http://{game_host}:{game_port}", flush=True)
-    print(f"Chrimbus Pictionary WebSocket listening on {game_host}:{game_websocket_port}", flush=True)
+    print(f"Chrimbus game pages listening on http://{game_host}:{game_port}", flush=True)
+    print(f"Chrimbus game WebSocket listening on {game_host}:{game_websocket_port}", flush=True)
     if OPERATING_WINDOW is None:
         print("Pi active window: all day", flush=True)
     else:

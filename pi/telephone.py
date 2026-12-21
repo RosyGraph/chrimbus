@@ -1,0 +1,421 @@
+"""Telephone-game rounds, private chains, and reveal state."""
+
+import asyncio
+import ipaddress
+import json
+import secrets
+import threading
+import time
+from pathlib import Path
+
+from playback import PIXEL_COUNT, enqueue_game, request_stop, set_game_frame
+
+
+GEOMETRY_FILE = Path(__file__).resolve().parents[1] / "geometry/geometry.json"
+ROUND_TYPES = ("write", "draw", "write", "draw", "write", "draw")
+ROUND_SECONDS = {"write": 30, "draw": 60}
+ALLOWED_COLORS = {(255, 255, 255), (255, 40, 40), (40, 220, 90), (50, 120, 255), (255, 210, 45)}
+DIGITS = {
+    "0": ("111", "101", "101", "101", "111"), "1": ("010", "110", "010", "010", "111"),
+    "2": ("111", "001", "111", "100", "111"), "3": ("111", "001", "111", "001", "111"),
+    "4": ("101", "101", "111", "001", "001"), "5": ("111", "100", "111", "001", "111"),
+    "6": ("111", "100", "111", "101", "111"), "7": ("111", "001", "010", "010", "010"),
+    "8": ("111", "101", "111", "101", "111"), "9": ("111", "101", "111", "001", "111"),
+}
+GLYPHS = {**DIGITS, "G": ("110", "100", "101", "101", "111"),
+          "O": ("111", "101", "101", "101", "111"),
+          "!": ("010", "010", "010", "000", "010")}
+
+
+class TelephoneManager:
+    def __init__(self, port=8766):
+        self.port = port
+        self.lock = threading.RLock()
+        self.active = False
+        self.pin = None
+        self.players = {}
+        self.connections = {}
+        self.chains = {}
+        self.assignments = {}
+        self.round_index = 0
+        self.submissions = {}
+        self.phase = "lobby"
+        self.deadline = None
+        self.reveal_index = -1
+        self.frame = [(0, 0, 0)] * PIXEL_COUNT
+        self.timer_generation = 0
+        self.timer_task = None
+        self.countdown_generation = 0
+        self.countdown_value = None
+        self.loop = None
+        self.geometry = json.loads(GEOMETRY_FILE.read_text(encoding="utf-8"))["pixels"]
+        self.reveal_generation = 0
+        self.reveal_drawing_step = 0
+
+    def start(self):
+        with self.lock:
+            self.active = True
+            self.pin = f"{secrets.randbelow(1_000_000):06d}"
+            self.players = {}
+            self.connections = {}
+            self.chains = {}
+            self.assignments = {}
+            self.round_index = 0
+            self.submissions = {}
+            self.phase = "lobby"
+            self.deadline = None
+            self.countdown_value = None
+            self.countdown_generation += 1
+            self.reveal_index = -1
+            self.reveal_generation += 1
+            self.reveal_drawing_step = 0
+            self.frame = [(0, 0, 0)] * PIXEL_COUNT
+            self.timer_generation += 1
+            set_game_frame(self.frame)
+            enqueue_game()
+            return {"active": True, "pin": self.pin}
+
+    def begin(self):
+        with self.lock:
+            if not self.active or self.phase != "lobby":
+                raise ValueError("game is not waiting in the lobby")
+            if sum(player["connected"] for player in self.players.values()) < 2:
+                raise ValueError("at least two players must join before starting rounds")
+            self.phase = "countdown"
+            self.round_index = 0
+            self.submissions = {}
+            if self.loop is None:
+                raise ValueError("game server is not ready")
+            self.countdown_value = "3"
+            self.countdown_generation += 1
+            generation = self.countdown_generation
+            self._display_frame()
+            self.loop.call_soon_threadsafe(lambda: self.loop.create_task(self._countdown(generation)))
+            self.loop.call_soon_threadsafe(lambda: self.loop.create_task(self.broadcast()))
+            return {"active": True, "phase": self.phase, "round": 1}
+
+    def end(self):
+        with self.lock:
+            self.active = False
+            self.pin = None
+            self.players = {}
+            self.connections = {}
+            self.chains = {}
+            self.assignments = {}
+            self.submissions = {}
+            self.phase = "lobby"
+            self.deadline = None
+            self.countdown_value = None
+            self.countdown_generation += 1
+            self.reveal_index = -1
+            self.reveal_generation += 1
+            self.reveal_drawing_step = 0
+            self.frame = [(0, 0, 0)] * PIXEL_COUNT
+            self.timer_generation += 1
+            set_game_frame(self.frame)
+            request_stop()
+            return {"active": False}
+
+    def status(self):
+        with self.lock:
+            return {"active": self.active, "pin": self.pin, "port": self.port,
+                    "phase": self.phase, "round": self.round_index + 1 if self.phase != "reveal" else 6,
+                    "players": [{"id": p["id"], "name": p["name"], "connected": p["connected"]}
+                                for p in self.players.values()],
+                    "chains": len(self.chains), "revealed": self.reveal_index + 1}
+
+    def _display_frame(self):
+        frame = [(0, 0, 0)] * PIXEL_COUNT
+        connected = [player for player in self.players.values() if player["connected"]]
+        if self.phase == "lobby":
+            self._draw_number(frame, len(connected), (40, 220, 90))
+        elif self.phase == "countdown":
+            self._draw_text(frame, self.countdown_value or "3", (255, 210, 45))
+        elif self.phase in ("write", "draw"):
+            seconds = max(0, int(self.deadline - time.monotonic() + 0.999)) if self.deadline else 0
+            color = (40, 220, 90) if seconds > 10 else (255, 40, 40)
+            self._draw_number(frame, seconds, color)
+            all_players = list(self.players.values())
+            for i, player in enumerate(all_players):
+                target_x = (i + 1) / (len(all_players) + 1)
+                target_y = 0.9
+                led = min(range(PIXEL_COUNT), key=lambda n: (self.geometry[str(n)][0] - target_x) ** 2 + (self.geometry[str(n)][1] - target_y) ** 2)
+                frame[led] = ((40, 220, 90) if player["id"] in self.submissions else
+                              (255, 210, 45) if player["connected"] else (255, 40, 40))
+        elif self.phase == "reveal" and self.reveal_index >= 0:
+            owner = list(self.chains)[self.reveal_index]
+            drawings = [entry for entry in self.chains[owner] if entry["type"] == "draw" and not entry.get("skipped")]
+            if drawings:
+                entry = drawings[min(self.reveal_drawing_step, len(drawings) - 1)]
+                for pixel in entry["pixels"]:
+                    if isinstance(pixel, list) and len(pixel) == 2:
+                        index, color = pixel
+                        if isinstance(index, int) and 0 <= index < PIXEL_COUNT and tuple(color) in ALLOWED_COLORS:
+                            frame[index] = tuple(color)
+        self.frame = frame
+        set_game_frame(frame)
+
+    def _draw_number(self, frame, number, color):
+        self._draw_text(frame, str(max(0, number))[-3:], color)
+
+    def _draw_text(self, frame, text, color):
+        start_x = (17 - (4 * len(text) - 1)) // 2
+        start_y = 3
+        active = set()
+        for digit_index, digit in enumerate(text):
+            for row, line in enumerate(GLYPHS[digit]):
+                for column, value in enumerate(line):
+                    if value == "1":
+                        active.add((start_x + digit_index * 4 + column, start_y + row))
+        for index in range(PIXEL_COUNT):
+            x, y = self.geometry[str(index)]
+            cell = (round(x * 16), round(y * 11))
+            if cell in active:
+                frame[index] = color
+
+    def _player_state(self, player_id):
+        player = self.players[player_id]
+        submitted = [{"id": p["id"], "name": p["name"], "connected": p["connected"],
+                      "submitted": p["id"] in self.submissions} for p in self.players.values()]
+        state = {"type": "state", "active": self.active, "phase": self.phase,
+                 "round": min(self.round_index + 1, 6), "round_type": ROUND_TYPES[min(self.round_index, 5)],
+                 "seconds_left": max(0, int(self.deadline - time.monotonic() + 0.999)) if self.deadline else 0,
+                 "countdown": self.countdown_value,
+                 "players": submitted, "own_submitted": player_id in self.submissions}
+        if self.phase in ("write", "draw"):
+            owner = self.assignments.get(player_id)
+            chain = self.chains.get(owner, [])
+            state["input"] = chain[-1] if chain else None
+        elif self.phase == "reveal" and self.reveal_index >= 0:
+            owners = list(self.chains)
+            if self.reveal_index < len(owners):
+                owner = owners[self.reveal_index]
+                chain = list(self.chains[owner])
+                state["reveal"] = {"owner": owner, "name": self.players.get(owner, {}).get("name", chain[0].get("author", "Player")),
+                                   "chain": chain, "index": self.reveal_index + 1,
+                                   "total": len(owners)}
+        return state
+
+    async def _send_state(self, websocket):
+        player_id = getattr(websocket, "player_id", None)
+        if player_id and player_id in self.players:
+            await websocket.send(json.dumps(self._player_state(player_id)))
+
+    async def broadcast(self):
+        for websocket in list(self.connections.values()):
+            try:
+                await self._send_state(websocket)
+            except Exception:
+                pass
+
+    def _start_timer(self):
+        if self.loop is None or self.phase not in ("write", "draw"):
+            return
+        seconds = ROUND_SECONDS[self.phase]
+        self.deadline = time.monotonic() + seconds
+        self.timer_generation += 1
+        generation = self.timer_generation
+        self._display_frame()
+        if self.timer_task and not self.timer_task.done() and self.timer_task is not asyncio.current_task():
+            self.timer_task.cancel()
+        self.timer_task = self.loop.create_task(self._timer(generation))
+
+    async def _timer(self, generation):
+        while True:
+            await asyncio.sleep(1)
+            with self.lock:
+                if not self.active or generation != self.timer_generation or self.phase not in ("write", "draw"):
+                    return
+                expired = time.monotonic() >= self.deadline
+                self._display_frame()
+            await self.broadcast()
+            if expired:
+                await self._finish_round()
+                return
+
+    async def _countdown(self, generation):
+        for value in ("3", "2", "1", "GO!"):
+            with self.lock:
+                if not self.active or self.phase != "countdown" or generation != self.countdown_generation:
+                    return
+                self.countdown_value = value
+                self._display_frame()
+            await self.broadcast()
+            await asyncio.sleep(1)
+        with self.lock:
+            if not self.active or self.phase != "countdown" or generation != self.countdown_generation:
+                return
+            self.countdown_value = None
+            self.phase = ROUND_TYPES[self.round_index]
+            self._start_timer()
+        await self.broadcast()
+
+    async def _finish_round(self):
+        with self.lock:
+            if self.phase not in ("write", "draw"):
+                return
+            self.timer_generation += 1
+            round_type = ROUND_TYPES[self.round_index]
+            for player_id in self.players:
+                owner = self.assignments.get(player_id)
+                if owner is None:
+                    continue
+                item = self.submissions.get(player_id)
+                if item is None:
+                    item = {"type": round_type, "skipped": True, "author": self.players[player_id]["name"]}
+                else:
+                    item["author"] = self.players[player_id]["name"]
+                self.chains.setdefault(owner, []).append(item)
+            self.submissions = {}
+            if self.round_index == 5:
+                self.phase = "reveal"
+                self.deadline = None
+                self.reveal_index = -1
+            else:
+                ids = list(self.players)
+                old = dict(self.assignments)
+                self.assignments = {player_id: old[ids[(i - 1) % len(ids)]]
+                                    for i, player_id in enumerate(ids)} if ids else {}
+                self.round_index += 1
+                self.phase = "countdown"
+                self.countdown_value = "3"
+                self.countdown_generation += 1
+                generation = self.countdown_generation
+                self.loop.create_task(self._countdown(generation))
+            self._display_frame()
+        await self.broadcast()
+
+    async def reveal_next(self):
+        with self.lock:
+            if not self.active or self.phase != "reveal":
+                raise ValueError("reveal is not ready")
+            total = len(self.chains)
+            if self.reveal_index + 1 >= total:
+                return {"done": True, "revealed": total}
+            self.reveal_index += 1
+            self.reveal_drawing_step = 0
+            self._display_frame()
+            self.reveal_generation += 1
+            generation = self.reveal_generation
+            owner = list(self.chains)[self.reveal_index]
+            if self.loop is not None and any(entry["type"] == "draw" and not entry.get("skipped") for entry in self.chains[owner]):
+                self.loop.create_task(self._cycle_reveal(owner, generation))
+            result = {"done": False, "revealed": self.reveal_index + 1, "total": total}
+        await self.broadcast()
+        return result
+
+    async def _cycle_reveal(self, owner, generation):
+        drawings = [entry for entry in self.chains[owner] if entry["type"] == "draw" and not entry.get("skipped")]
+        for step in range(1, len(drawings)):
+            await asyncio.sleep(4)
+            with self.lock:
+                if not self.active or self.phase != "reveal" or generation != self.reveal_generation:
+                    return
+                self.reveal_drawing_step = step
+                self._display_frame()
+
+    async def handler(self, websocket):
+        remote = websocket.remote_address
+        try:
+            address = ipaddress.ip_address(remote[0]) if remote else None
+        except ValueError:
+            address = None
+        if address is None or not (address.is_private or address.is_loopback or address.is_link_local):
+            await websocket.close(code=1008, reason="Pixel Telephone is available on the local network")
+            return
+        player_id = None
+        try:
+            async for raw in websocket:
+                try:
+                    message = json.loads(raw)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(message, dict):
+                    continue
+                kind = message.get("type")
+                if kind == "join":
+                    name = str(message.get("name", "")).strip()[:32]
+                    pin = str(message.get("pin", ""))
+                    token = message.get("token")
+                    with self.lock:
+                        if not self.active or pin != self.pin:
+                            await websocket.send(json.dumps({"type": "error", "error": "PIN is invalid or game is not active"}))
+                            continue
+                        if isinstance(token, str) and token in self.players:
+                            player_id = token
+                        elif self.phase != "lobby":
+                            await websocket.send(json.dumps({"type": "error", "error": "game already started; new players cannot join"}))
+                            continue
+                        elif name:
+                            player_id = secrets.token_urlsafe(24)
+                            self.players[player_id] = {"id": player_id, "name": name, "connected": True}
+                            self.chains[player_id] = []
+                            self.assignments[player_id] = player_id
+                            if self.loop is None:
+                                self.loop = asyncio.get_running_loop()
+                        else:
+                            await websocket.send(json.dumps({"type": "error", "error": "enter a name"}))
+                            continue
+                        self.players[player_id]["connected"] = True
+                        websocket.player_id = player_id
+                        self.connections[player_id] = websocket
+                        self._display_frame()
+                    await websocket.send(json.dumps({"type": "joined", "token": player_id}))
+                    await self.broadcast()
+                elif player_id in self.players and kind == "submit" and self.phase in ("write", "draw"):
+                    item = self._normalize_submission(message)
+                    if item is None or player_id in self.submissions:
+                        continue
+                    with self.lock:
+                        self.submissions[player_id] = item
+                        self._display_frame()
+                        connected = [pid for pid, player in self.players.items() if player["connected"]]
+                        complete = bool(connected) and all(pid in self.submissions for pid in connected)
+                    await self.broadcast()
+                    if complete:
+                        await self._finish_round()
+        finally:
+            if player_id:
+                with self.lock:
+                    if self.connections.get(player_id) is websocket:
+                        self.players[player_id]["connected"] = False
+                        self.connections.pop(player_id, None)
+                        self._display_frame()
+                await self.broadcast()
+                await asyncio.sleep(300)
+                removed = False
+                with self.lock:
+                    player = self.players.get(player_id)
+                    if player and not player["connected"]:
+                        self.players.pop(player_id, None)
+                        self._display_frame()
+                        removed = True
+                if removed:
+                    await self.broadcast()
+
+    def _normalize_submission(self, message):
+        with self.lock:
+            phase = self.phase
+        if phase == "write":
+            text = message.get("text")
+            if not isinstance(text, str) or not text.strip():
+                return None
+            return {"type": "write", "text": text.strip()[:120]}
+        if phase == "draw":
+            pixels = message.get("pixels")
+            if not isinstance(pixels, list) or len(pixels) > PIXEL_COUNT:
+                return None
+            clean = []
+            for entry in pixels:
+                if not isinstance(entry, list) or len(entry) != 2:
+                    continue
+                index, color = entry
+                if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < PIXEL_COUNT:
+                    continue
+                if not isinstance(color, list) or len(color) != 3 or not all(isinstance(c, int) for c in color):
+                    continue
+                if tuple(color) in ALLOWED_COLORS:
+                    clean.append([index, color])
+            return {"type": "draw", "pixels": clean}
+        return None
+

@@ -25,4 +25,5 @@ py-modules = [
     "play_animation",
     "playback",
     "railway_client",
+    "telephone",
 ]

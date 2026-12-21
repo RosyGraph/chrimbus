@@ -216,15 +216,16 @@ class GameManager:
 
 
 class GameServer:
-    def __init__(self, manager, host, port, websocket_port):
-        self.manager, self.host, self.port, self.websocket_port = manager, host, port, websocket_port
+    def __init__(self, managers, host, port, websocket_port):
+        self.managers, self.host, self.port, self.websocket_port = managers, host, port, websocket_port
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self._run, name="pictionary-websocket", daemon=True)
         self.http_thread = None
 
     def _make_http_server(self):
-        manager = self.manager
+        geometry = self.managers["pictionary"].geometry
         websocket_port = self.websocket_port
+        managers = self.managers
 
         class GamePageHandler(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -248,13 +249,16 @@ class GameServer:
                     self.end_headers()
                     self.wfile.write(body)
                     return
-                if route not in ("/", "/game"):
+                game = "telephone" if route == "/telephone" else "pictionary"
+                if route not in ("/", "/game", "/pictionary", "/telephone"):
                     self.send_error(404, "not found")
                     return
-                html = (Path(__file__).resolve().parent / "game.html").read_text(encoding="utf-8")
-                ordered_geometry = [manager.geometry[str(index)] for index in range(PIXEL_COUNT)]
+                page = "telephone.html" if game == "telephone" else "game.html"
+                html = (Path(__file__).resolve().parent / page).read_text(encoding="utf-8")
+                ordered_geometry = [geometry[str(index)] for index in range(PIXEL_COUNT)]
                 html = html.replace("__PIXEL_GEOMETRY__", json.dumps(ordered_geometry, separators=(",", ":")))
                 html = html.replace("__WS_PORT__", str(websocket_port))
+                html = html.replace("__WS_PATH__", f"/ws/{game}")
                 body = html.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -270,7 +274,12 @@ class GameServer:
 
     def _run(self):
         asyncio.set_event_loop(self.loop)
-        self.loop.run_until_complete(serve(self.manager.handler, self.host, self.websocket_port, ping_interval=20, ping_timeout=60, max_size=65536))
+        async def dispatch(websocket):
+            route = urlsplit(websocket.path).path
+            game = "telephone" if route == "/ws/telephone" else "pictionary"
+            await self.managers[game].handler(websocket)
+
+        self.loop.run_until_complete(serve(dispatch, self.host, self.websocket_port, ping_interval=20, ping_timeout=60, max_size=65536))
         self.loop.run_forever()
 
     def start(self):

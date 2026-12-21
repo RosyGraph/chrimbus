@@ -78,6 +78,16 @@
       <img id="pictionary-qr" alt="Scan to open Pictionary with the PIN filled in" hidden style="width:10rem;margin-top:1rem;background:white;padding:.5rem" />
     </section>
 
+    <section aria-labelledby="telephone-title">
+      <h2 id="telephone-title">Pixel Telephone</h2>
+      <p id="telephone-status" class="muted">No game running.</p>
+      <button id="telephone-start" class="file-button">Start Pixel Telephone</button>
+      <button id="telephone-begin" class="file-button" disabled>Start timed rounds</button>
+      <button id="telephone-reveal" class="file-button" disabled>Reveal next chain</button>
+      <button id="telephone-end" class="file-button" disabled>End game</button>
+      <img id="telephone-qr" alt="Scan to open Pixel Telephone with the PIN filled in" hidden style="width:10rem;margin-top:1rem;background:white;padding:.5rem" />
+    </section>
+
     <section aria-labelledby="schedule-title">
       <h2 id="schedule-title">Active hours</h2>
       <p class="muted">Times use the Pi’s local timezone. Leave both blank to run all day.</p>
@@ -187,13 +197,51 @@
           if (qr.getAttribute("src") !== qrSource) qr.src = qrSource;
         } catch (error) { pictionaryStatus.textContent = error.message; }
       }
+      async function refreshTelephone() {
+        const status = document.querySelector("#telephone-status");
+        const qr = document.querySelector("#telephone-qr");
+        try {
+          const game = await api("/telephone");
+          const active = game.active;
+          document.querySelector("#telephone-begin").disabled = !active || game.phase !== "lobby" || game.players.filter((player) => player.connected).length < 2;
+          document.querySelector("#telephone-end").disabled = !active;
+          document.querySelector("#telephone-reveal").disabled = !active || game.phase !== "reveal" || game.revealed >= game.chains;
+          qr.hidden = !active;
+          status.replaceChildren();
+          if (!active) { status.textContent = "No game running."; return; }
+          const phase = game.phase === "lobby" ? "lobby" : game.phase === "reveal" ? "reveal" : `round ${game.round} of 6`;
+          status.append(document.createTextNode(`PIN: ${game.pin} · ${game.players.length} players · ${phase} · `));
+          const link = document.createElement("a");
+          link.href = `http://${location.hostname}:${game.port || 8766}/telephone?pin=${encodeURIComponent(game.pin)}`;
+          link.textContent = "Open Pixel Telephone";
+          status.append(link);
+          const qrSource = `/pictionary/qr.svg?game=telephone&pin=${encodeURIComponent(game.pin)}`;
+          if (qr.getAttribute("src") !== qrSource) qr.src = qrSource;
+        } catch (error) { status.textContent = error.message; }
+      }
       document.querySelector("#pictionary-start").addEventListener("click", async () => {
-        try { await api("/pictionary/start", { method: "POST" }); await refreshPictionary(); }
+        try { await api("/pictionary/start", { method: "POST" }); await refreshPictionary(); await refreshTelephone(); }
         catch (error) { pictionaryStatus.textContent = error.message; }
       });
       document.querySelector("#pictionary-end").addEventListener("click", async () => {
-        try { await api("/pictionary/end", { method: "POST" }); await refreshPictionary(); }
+        try { await api("/pictionary/end", { method: "POST" }); await refreshPictionary(); await refreshTelephone(); }
         catch (error) { pictionaryStatus.textContent = error.message; }
+      });
+      document.querySelector("#telephone-start").addEventListener("click", async () => {
+        try { await api("/telephone/start", { method: "POST" }); await refreshTelephone(); await refreshPictionary(); }
+        catch (error) { document.querySelector("#telephone-status").textContent = error.message; }
+      });
+      document.querySelector("#telephone-begin").addEventListener("click", async () => {
+        try { await api("/telephone/begin", { method: "POST" }); await refreshTelephone(); }
+        catch (error) { document.querySelector("#telephone-status").textContent = error.message; }
+      });
+      document.querySelector("#telephone-reveal").addEventListener("click", async () => {
+        try { await api("/telephone/reveal/next", { method: "POST" }); await refreshTelephone(); }
+        catch (error) { document.querySelector("#telephone-status").textContent = error.message; }
+      });
+      document.querySelector("#telephone-end").addEventListener("click", async () => {
+        try { await api("/telephone/end", { method: "POST" }); await refreshTelephone(); }
+        catch (error) { document.querySelector("#telephone-status").textContent = error.message; }
       });
       document.querySelector("#schedule-form").addEventListener("submit", (event) => {
         event.preventDefault();
@@ -291,8 +339,10 @@
         }
         await refreshStatus();
         await refreshPictionary();
+        await refreshTelephone();
         window.setInterval(refreshStatus, 3000);
         window.setInterval(refreshPictionary, 3000);
+        window.setInterval(refreshTelephone, 3000);
       }
 
       initialize();
