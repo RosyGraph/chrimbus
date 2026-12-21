@@ -91,7 +91,7 @@ class GameManager:
         with self.lock:
             if not self.active or not isinstance(indices, list) or len(indices) > PIXEL_COUNT:
                 return
-            allowed_colors = {(255, 255, 255), (255, 40, 40), (40, 220, 90), (50, 120, 255), (255, 210, 45)}
+            allowed_colors = {(0, 0, 0), (255, 255, 255), (255, 40, 40), (40, 220, 90), (50, 120, 255), (255, 210, 45)}
             for entry in indices:
                 if not isinstance(entry, list) or len(entry) != 2:
                     continue

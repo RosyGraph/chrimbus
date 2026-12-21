@@ -57,7 +57,8 @@ one point and pass the drawing turn. Player tokens restore a session after a
 phone reconnects; disconnected players remain in the roster for five minutes.
 
 The page and WebSocket use separate ports (`8766` and `8767`). The canvas shows
-the 250 LED positions; the drawer can tap or drag across pixels and choose from five colors.
+the 250 LED positions at the display’s aspect ratio; the drawer can tap or drag
+across pixels, choose from five colors, and erase pixels.
 Guesses are spoken aloud. The drawer awards a point to the player who guessed,
 or advances without a point when nobody guesses. Updates are sent to the LED
 playback worker. This first version keeps state in memory, so a Pi service
