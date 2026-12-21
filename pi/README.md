@@ -51,10 +51,12 @@ From the admin panel, use **Start new game** to create a new six-digit PIN, or
 **End game** to stop the round. Starting again invalidates the old PIN. The
 panel shows the player URL (`http://<pi-host>:8766/`) and active PIN. Players
 can scan the QR code to open the game page with its PIN filled in, then enter
-their name to join. The first player draws; other
-players send guesses. The drawer selects the player who got it right to award
-one point and pass the drawing turn. Player tokens restore a session after a
+their name to join. The first player draws while others guess aloud. The
+drawer selects who got it right to award one point and pass the turn. Player
+tokens restore a session after a
 phone reconnects; disconnected players remain in the roster for five minutes.
+The game page uses the surface site's shared styling and shows a subtle
+disconnect control after joining.
 
 The page and WebSocket use separate ports (`8766` and `8767`). The canvas shows
 the 250 LED positions at the display’s aspect ratio; the drawer can tap or drag

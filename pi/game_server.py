@@ -16,6 +16,7 @@ from playback import PIXEL_COUNT, enqueue_game, request_stop, set_game_frame
 
 PROMPTS_FILE = Path(__file__).resolve().parent / "pictionary-prompts.txt"
 GEOMETRY_FILE = Path(__file__).resolve().parents[1] / "geometry/geometry.json"
+SURFACE_CSS_FILE = Path(__file__).resolve().parents[1] / "web/src/style.css"
 GRACE_SECONDS = 300
 
 
@@ -234,7 +235,20 @@ class GameServer:
                 if address is None or not (address.is_private or address.is_loopback or address.is_link_local):
                     self.send_error(403, "Pictionary is available on the local network")
                     return
-                if urlsplit(self.path).path not in ("/", "/game"):
+                route = urlsplit(self.path).path
+                if route == "/surface.css":
+                    try:
+                        body = SURFACE_CSS_FILE.read_bytes()
+                    except OSError:
+                        self.send_error(500, "surface styles unavailable")
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/css; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if route not in ("/", "/game"):
                     self.send_error(404, "not found")
                     return
                 html = (Path(__file__).resolve().parent / "game.html").read_text(encoding="utf-8")
