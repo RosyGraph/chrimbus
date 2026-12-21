@@ -25,8 +25,13 @@ DIGITS = {
     "8": ("111", "101", "111", "101", "111"), "9": ("111", "101", "111", "001", "111"),
 }
 GLYPHS = {**DIGITS, "G": ("110", "100", "101", "101", "111"),
-          "O": ("111", "101", "101", "101", "111"),
-          "!": ("010", "010", "010", "000", "010")}
+          "O": ("111", "101", "101", "101", "111")}
+GO_GLYPHS = {
+    "G": ("0111110", "1100011", "1100011", "1100000", "1100000", "1100111",
+          "1100011", "1100011", "1100011", "1100011", "0111110"),
+    "O": ("0111110", "1100011", "1100011", "1100011", "1100011", "1100011",
+          "1100011", "1100011", "1100011", "1100011", "0111110"),
+}
 
 
 class TelephoneManager:
@@ -51,6 +56,7 @@ class TelephoneManager:
         self.effect_task = None
         self.countdown_generation = 0
         self.countdown_value = None
+        self.countdown_started = None
         self.loop = None
         self.geometry = json.loads(GEOMETRY_FILE.read_text(encoding="utf-8"))["pixels"]
         self.reveal_generation = 0
@@ -138,6 +144,8 @@ class TelephoneManager:
             value = self.countdown_value or "3"
             if value.isdigit():
                 self._draw_round_number(frame, int(value))
+            elif value == "GO":
+                self._draw_go(frame)
             else:
                 self._draw_text(frame, value, (255, 255, 255))
         elif self.phase in ("write", "draw"):
@@ -200,22 +208,25 @@ class TelephoneManager:
         leds = self._number_leds(number)
         if not leds:
             return
-        elapsed = time.monotonic() - (self.round_started or time.monotonic())
+        animation_started = self.countdown_started if self.phase == "countdown" else self.round_started
+        elapsed = time.monotonic() - (animation_started or time.monotonic())
         style = self.round_index % 4
         for position, led in enumerate(leds):
             if style == 0:  # Rainbow sweep
                 rgb = colorsys.hsv_to_rgb((position / len(leds) + elapsed * 0.1) % 1, 0.95, 1)
-                frame[led] = tuple(round(channel * 255) for channel in rgb)
+                rgb = tuple(channel * 255 for channel in rgb)
             elif style == 1:  # Red and green pixels trade places once a second
                 green_first = int(abs(elapsed)) % 2 == 1
                 is_green = (position % 2 == 0) == green_first
-                frame[led] = (40, 255, 70) if is_green else (255, 35, 35)
+                rgb = (40, 255, 70) if is_green else (255, 35, 35)
             elif style == 2:  # White spark chasing around a red number
-                frame[led] = (255, 255, 255) if position == int(abs(elapsed) * 4) % len(leds) else (255, 35, 35)
+                rgb = (255, 255, 255) if position == int(abs(elapsed) * 4) % len(leds) else (255, 35, 35)
             else:  # Aurora: a cool blue, teal, and violet shimmer
                 hue = (0.48 + 0.17 * ((position / len(leds) + elapsed * 0.07) % 1)) % 1
                 rgb = colorsys.hsv_to_rgb(hue, 0.75, 1)
-                frame[led] = tuple(round(channel * 255) for channel in rgb)
+                rgb = tuple(channel * 255 for channel in rgb)
+            pulse = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(elapsed * 2 * math.pi))
+            frame[led] = tuple(round(channel * pulse) for channel in rgb)
 
     def _draw_number(self, frame, number, color):
         for index in self._number_leds(number):
@@ -238,6 +249,18 @@ class TelephoneManager:
             cell = (round(x * 16), round(y * 11))
             if cell in active:
                 frame[index] = color
+
+    def _draw_go(self, frame):
+        active = set()
+        for glyph_index, letter in enumerate("GO"):
+            for row, line in enumerate(GO_GLYPHS[letter]):
+                for column, value in enumerate(line):
+                    if value == "1":
+                        active.add((glyph_index * 10 + column, row))
+        for index in range(PIXEL_COUNT):
+            x, y = self.geometry[str(index)]
+            if (round(x * 16), round(y * 11)) in active:
+                frame[index] = (255, 210, 45)
 
     def _player_state(self, player_id):
         player = self.players[player_id]
@@ -316,12 +339,16 @@ class TelephoneManager:
                 return
 
     async def _countdown(self, generation):
-        for value in ("3", "2", "1", "GO!"):
+        for value in ("3", "2", "1", "GO"):
             with self.lock:
                 if not self.active or self.phase != "countdown" or generation != self.countdown_generation:
                     return
                 self.countdown_value = value
+                if value.isdigit():
+                    self.countdown_started = time.monotonic()
                 self._display_frame()
+                if value.isdigit():
+                    self.loop.create_task(self._animate_countdown(generation, value))
             await self.broadcast()
             await asyncio.sleep(1)
         await self._led_transition(generation, "countdown", "pokeball")
@@ -332,6 +359,16 @@ class TelephoneManager:
             self.phase = ROUND_TYPES[self.round_index]
             self._start_timer()
         await self.broadcast()
+
+    async def _animate_countdown(self, generation, value):
+        while True:
+            await asyncio.sleep(0.1)
+            with self.lock:
+                if (not self.active or self.phase != "countdown"
+                        or generation != self.countdown_generation
+                        or self.countdown_value != value):
+                    return
+                self._display_frame()
 
     async def _led_transition(self, generation, source, style):
         colors = ((255, 255, 255), (45, 220, 255), (255, 210, 45), (255, 45, 155))
@@ -359,6 +396,7 @@ class TelephoneManager:
                                 frame[index] = (12, 12, 18)
                             else:
                                 frame[index] = (245, 45, 55) if y < 0.5 else (245, 245, 255)
+                        continue
                     elif style == "spiral":
                         angle = (math.atan2(dy, dx) + 2 * math.pi) % (2 * math.pi)
                         spiral = (radius + 0.28 * angle / (2 * math.pi)) / 1.28

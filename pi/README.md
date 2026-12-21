@@ -76,13 +76,13 @@ in the lobby can start the timed rounds from their phone; the admin panel can
 also start them. Only one Pi game runs at a time. Pixel Telephone has five phases:
 write a prompt, draw it, describe that drawing, draw the description, then
 describe that drawing. Writing lasts 30 seconds and drawing 60 seconds, each
-preceded by a 3, 2, 1, GO! countdown.
+preceded by a 3, 2, 1, GO countdown.
 A round advances early when every
 connected player submits. Each phone receives only its assigned chain entry
 until reveal. During the lobby, LEDs show the connected-player count; during
 rounds, the large thin timer digits cycle through a rainbow sweep, alternating
 red and green, a white and red chase, and an icy aurora shimmer. One submission
-indicator per player remains visible. After each GO!, a Poké Ball wipe opens
+indicator per player remains visible. After each GO, a Poké Ball wipe opens
 into the round. During reveal, the host advances chains and their drawings
 cycle on the LEDs, with retro spiral, checkerboard, Venetian blind, diamond,
 and starburst wipes between chain steps. Players see each chain’s full sequence
