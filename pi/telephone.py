@@ -10,13 +10,14 @@ import threading
 import time
 from pathlib import Path
 
-from playback import PIXEL_COUNT, enqueue_game, request_stop, set_game_frame
+from playback import EXAMPLES_DIR, PIXEL_COUNT, enqueue_game, request_stop, set_game_frame
+from play_animation import validate_animation
 
 
 GEOMETRY_FILE = Path(__file__).resolve().parents[1] / "geometry/geometry.json"
 ROUND_TYPES = ("write", "draw", "write", "draw", "write")
 ROUND_SECONDS = {"write": 30, "draw": 60}
-LED_TRANSITIONS = ("encounter_spiral", "checkerboard", "blinds", "diamond", "spiral")
+LED_TRANSITIONS = ("encounter_spiral", "circle", "rg_bars", "checkerboard", "blinds", "diamond", "spiral")
 REVEAL_PROMPT_SECONDS = 3
 REVEAL_DRAWING_SECONDS = 8
 SUMMARY_SLIDE_HOLD_SECONDS = 2.5
@@ -69,6 +70,7 @@ class TelephoneManager:
         self.reveal_events = []
         self.reveal_stage = None
         self.reveal_complete = False
+        self.transition_animations = {}
 
     def start(self):
         with self.lock:
@@ -381,14 +383,29 @@ class TelephoneManager:
                 self._display_frame()
 
     async def _led_transition(self, generation, source, style):
+        if style == "rg_bars":
+            try:
+                if style not in self.transition_animations:
+                    animation_path = EXAMPLES_DIR / "rg_bars.json"
+                    animation = json.loads(animation_path.read_text(encoding="utf-8"))
+                    self.transition_animations[style] = validate_animation(animation)
+                fps, frames = self.transition_animations[style]
+            except (OSError, ValueError) as error:
+                print(f"Could not load LED transition rg_bars.json: {error}", flush=True)
+                return
+            for animation_frame in frames:
+                with self.lock:
+                    if not self._transition_is_current(generation, source):
+                        return
+                    self.frame = [tuple(pixel) for pixel in animation_frame]
+                    set_game_frame(self.frame)
+                await asyncio.sleep(1 / fps)
+            return
         colors = ((255, 255, 255), (45, 220, 255), (255, 210, 45), (255, 45, 155))
         frame_count = 32 if style == "encounter_spiral" else 16
         for step in range(frame_count):
             with self.lock:
-                valid = (self.active and
-                         ((source == "countdown" and self.phase == "countdown" and generation == self.countdown_generation) or
-                          (source == "reveal" and self.phase == "reveal" and generation == self.reveal_generation)))
-                if not valid:
+                if not self._transition_is_current(generation, source):
                     return
                 if style == "encounter_spiral":
                     spiral_step = step if step < 16 else 31 - step
@@ -410,6 +427,8 @@ class TelephoneManager:
                             band = (int((angle / (2 * math.pi) * 6 + radius * 3) * 4) + step // 2) % len(colors)
                             frame[index] = colors[band]
                             continue
+                    elif style == "circle":
+                        visible = radius <= progress
                     elif style == "blinds":
                         visible = (cell_y % 2 == step % 2) or abs(dy) * 2 <= progress
                     elif style == "checkerboard":
@@ -422,6 +441,11 @@ class TelephoneManager:
                 self.frame = frame
                 set_game_frame(frame)
             await asyncio.sleep(0.04 if style == "encounter_spiral" else 0.06)
+
+    def _transition_is_current(self, generation, source):
+        return (self.active and
+                ((source == "countdown" and self.phase == "countdown" and generation == self.countdown_generation) or
+                 (source == "reveal" and self.phase == "reveal" and generation == self.reveal_generation)))
 
     async def _finish_round(self):
         auto_reveal_generation = None

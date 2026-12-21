@@ -82,8 +82,9 @@ connected player submits. Each phone receives only its assigned chain entry
 until reveal. During the lobby, LEDs show the connected-player count; during
 rounds, large thin timer digits use a moving rainbow. One submission indicator
 per player remains visible. The transition after GO cycles through a Gen 1
-encounter spiral that sweeps out and back in, checkerboard, Venetian blinds,
-diamond, and a simpler spiral wipe. After the last phase, the LED reveal starts
+encounter spiral that sweeps out and back in, a circular iris, the `rg_bars`
+animation, checkerboard, Venetian blinds, diamond, and a simpler spiral wipe.
+After the last phase, the LED reveal starts
 automatically after a 3, 2, 1, GO countdown and plays every chain in order.
 During reveal, drawings stay on the LEDs through prompt steps; transitions
 play only when a new drawing appears. Each prompt and drawing stays on screen
