@@ -80,9 +80,11 @@ preceded by a 3, 2, 1, GO! countdown.
 A round advances early when every
 connected player submits. Each phone receives only its assigned chain entry
 until reveal. During the lobby, LEDs show the connected-player count; during
-rounds, they show the countdown and one submission indicator per player. During
-reveal, the host advances chains and their drawings cycle on the LEDs while
-players see each chain’s full sequence of prompts, drawings, and descriptions.
+rounds, the large thin timer digits cycle through a rainbow sweep, alternating
+red and green, a white and red chase, and an icy aurora shimmer. One submission
+indicator per player remains visible. During reveal, the host advances chains
+and their drawings cycle on the LEDs while players see each chain’s full
+sequence of prompts, drawings, and descriptions.
 
 - `POST /pattern` — JSON body: `{"example":"twink","brightness":0.6}`.
   Example names match case-insensitive substrings; exact names take priority.

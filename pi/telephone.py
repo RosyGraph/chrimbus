@@ -1,6 +1,7 @@
 """Telephone-game rounds, private chains, and reveal state."""
 
 import asyncio
+import colorsys
 import ipaddress
 import json
 import secrets
@@ -41,10 +42,12 @@ class TelephoneManager:
         self.submissions = {}
         self.phase = "lobby"
         self.deadline = None
+        self.round_started = None
         self.reveal_index = -1
         self.frame = [(0, 0, 0)] * PIXEL_COUNT
         self.timer_generation = 0
         self.timer_task = None
+        self.effect_task = None
         self.countdown_generation = 0
         self.countdown_value = None
         self.loop = None
@@ -131,11 +134,14 @@ class TelephoneManager:
         if self.phase == "lobby":
             self._draw_number(frame, len(connected), (40, 220, 90))
         elif self.phase == "countdown":
-            self._draw_text(frame, self.countdown_value or "3", (255, 210, 45))
+            value = self.countdown_value or "3"
+            if value.isdigit():
+                self._draw_round_number(frame, int(value))
+            else:
+                self._draw_text(frame, value, (255, 255, 255))
         elif self.phase in ("write", "draw"):
             seconds = max(0, int(self.deadline - time.monotonic() + 0.999)) if self.deadline else 0
-            color = (40, 220, 90) if seconds > 10 else (255, 40, 40)
-            self._draw_number(frame, seconds, color)
+            self._draw_round_number(frame, seconds)
             all_players = list(self.players.values())
             for i, player in enumerate(all_players):
                 target_x = (i + 1) / (len(all_players) + 1)
@@ -156,40 +162,63 @@ class TelephoneManager:
         self.frame = frame
         set_game_frame(frame)
 
-    def _draw_number(self, frame, number, color):
+    def _number_leds(self, number):
         text = str(max(0, number))
         if len(text) > 2:
-            self._draw_text(frame, text[-3:], color)
+            text = text[-3:]
+            active = set()
+            start_x = (17 - (3 * len(text) + 2 * (len(text) - 1))) // 2
+            for digit_index, digit in enumerate(text):
+                for row, line in enumerate(GLYPHS[digit]):
+                    for column, value in enumerate(line):
+                        if value == "1":
+                            active.add((start_x + digit_index * 5 + column, 3 + row))
+        else:
+            segments = {
+                "0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd",
+                "4": "fgbc", "5": "afgcd", "6": "afgecd", "7": "abc",
+                "8": "abcdefg", "9": "abfgcd",
+            }
+            start_x = (17 - (7 * len(text) + max(0, len(text) - 1))) // 2
+            active = set()
+            for digit_index, digit in enumerate(text):
+                x0 = start_x + digit_index * 8
+                seg = set(segments[digit])
+                if "a" in seg: active.update((x, 0) for x in range(x0 + 1, x0 + 6))
+                if "b" in seg: active.update((x0 + 6, y) for y in range(1, 5))
+                if "c" in seg: active.update((x0 + 6, y) for y in range(6, 10))
+                if "d" in seg: active.update((x, 10) for x in range(x0 + 1, x0 + 6))
+                if "e" in seg: active.update((x0, y) for y in range(6, 10))
+                if "f" in seg: active.update((x0, y) for y in range(1, 5))
+                if "g" in seg: active.update((x, 5) for x in range(x0 + 1, x0 + 6))
+        return [index for index in range(PIXEL_COUNT)
+                if (round(self.geometry[str(index)][0] * 16),
+                    round(self.geometry[str(index)][1] * 11)) in active]
+
+    def _draw_round_number(self, frame, number):
+        leds = self._number_leds(number)
+        if not leds:
             return
-        segments = {
-            "0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd",
-            "4": "fgbc", "5": "afgcd", "6": "afgecd", "7": "abc",
-            "8": "abcdefg", "9": "abfgcd",
-        }
-        width = 7 * len(text) + max(0, len(text) - 1)
-        start_x = (17 - width) // 2
-        active = set()
-        for digit_index, digit in enumerate(text):
-            x0 = start_x + digit_index * 8
-            seg = set(segments[digit])
-            if "a" in seg:
-                active.update((x, 0) for x in range(x0 + 1, x0 + 6))
-            if "b" in seg:
-                active.update((x0 + 6, y) for y in range(1, 5))
-            if "c" in seg:
-                active.update((x0 + 6, y) for y in range(6, 10))
-            if "d" in seg:
-                active.update((x, 10) for x in range(x0 + 1, x0 + 6))
-            if "e" in seg:
-                active.update((x0, y) for y in range(6, 10))
-            if "f" in seg:
-                active.update((x0, y) for y in range(1, 5))
-            if "g" in seg:
-                active.update((x, 5) for x in range(x0 + 1, x0 + 6))
-        for index in range(PIXEL_COUNT):
-            x, y = self.geometry[str(index)]
-            if (round(x * 16), round(y * 11)) in active:
-                frame[index] = color
+        elapsed = time.monotonic() - (self.round_started or time.monotonic())
+        style = self.round_index % 4
+        for position, led in enumerate(leds):
+            if style == 0:  # Rainbow sweep
+                rgb = colorsys.hsv_to_rgb((position / len(leds) + elapsed * 0.1) % 1, 0.95, 1)
+                frame[led] = tuple(round(channel * 255) for channel in rgb)
+            elif style == 1:  # Red and green pixels trade places once a second
+                green_first = int(abs(elapsed)) % 2 == 1
+                is_green = (position % 2 == 0) == green_first
+                frame[led] = (40, 255, 70) if is_green else (255, 35, 35)
+            elif style == 2:  # White spark chasing around a red number
+                frame[led] = (255, 255, 255) if position == int(abs(elapsed) * 4) % len(leds) else (255, 35, 35)
+            else:  # Aurora: a cool blue, teal, and violet shimmer
+                hue = (0.48 + 0.17 * ((position / len(leds) + elapsed * 0.07) % 1)) % 1
+                rgb = colorsys.hsv_to_rgb(hue, 0.75, 1)
+                frame[led] = tuple(round(channel * 255) for channel in rgb)
+
+    def _draw_number(self, frame, number, color):
+        for index in self._number_leds(number):
+            frame[index] = color
 
     def _draw_text(self, frame, text, color):
         character_width = 3
@@ -253,13 +282,24 @@ class TelephoneManager:
         if self.loop is None or self.phase not in ("write", "draw"):
             return
         seconds = ROUND_SECONDS[self.phase]
-        self.deadline = time.monotonic() + seconds
+        self.round_started = time.monotonic()
+        self.deadline = self.round_started + seconds
         self.timer_generation += 1
         generation = self.timer_generation
         self._display_frame()
         if self.timer_task and not self.timer_task.done() and self.timer_task is not asyncio.current_task():
             self.timer_task.cancel()
         self.timer_task = self.loop.create_task(self._timer(generation))
+        self.effect_task = self.loop.create_task(self._animate_display(generation))
+
+    async def _animate_display(self, generation):
+        while True:
+            await asyncio.sleep(0.1)
+            with self.lock:
+                if (not self.active or generation != self.timer_generation
+                        or self.phase not in ("write", "draw")):
+                    return
+                self._display_frame()
 
     async def _timer(self, generation):
         while True:
