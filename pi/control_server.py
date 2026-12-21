@@ -1,6 +1,5 @@
 """Authenticated HTTP control for a single, LED-owning playback worker."""
 
-import asyncio
 import base64
 import binascii
 import hmac
@@ -292,7 +291,7 @@ def make_handler(api_token, is_enabled=lambda: True, game_manager=None, telephon
             self._json(200, get_status())
 
         def do_POST(self):
-            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule", "/admin/users/create", "/pictionary/start", "/pictionary/end", "/telephone/start", "/telephone/begin", "/telephone/end", "/telephone/reveal/next") and not re.fullmatch(r"/admin/users/[0-9]+/revoke", self.path):
+            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule", "/admin/users/create", "/pictionary/start", "/pictionary/end", "/telephone/start", "/telephone/begin", "/telephone/end") and not re.fullmatch(r"/admin/users/[0-9]+/revoke", self.path):
                 self._json(404, {"error": "not found"})
                 return
             if (self.path == "/schedule" or self.path.startswith("/admin/users/")) and not self._local_only():
@@ -332,15 +331,6 @@ def make_handler(api_token, is_enabled=lambda: True, game_manager=None, telephon
                 with GAME_LIFECYCLE_LOCK:
                     result = telephone_manager.end()
                 self._json(200, result)
-                return
-            if self.path == "/telephone/reveal/next":
-                try:
-                    if telephone_manager.loop is None:
-                        raise ValueError("game server is not ready")
-                    future = asyncio.run_coroutine_threadsafe(telephone_manager.reveal_next(), telephone_manager.loop)
-                    self._json(200, future.result(timeout=5))
-                except (ValueError, TimeoutError) as error:
-                    self._json(409, {"error": str(error)})
                 return
             if self.path == "/admin/users/create":
                 try:

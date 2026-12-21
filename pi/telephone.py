@@ -285,12 +285,14 @@ class TelephoneManager:
             state["input"] = chain[-1] if chain else None
         elif self.phase == "reveal" and self.reveal_index >= 0:
             owners = list(self.chains)
-            if self.reveal_index < len(owners):
-                owner = owners[self.reveal_index]
+            revealed = []
+            for index, owner in enumerate(owners[:self.reveal_index + 1]):
                 chain = list(self.chains[owner])
-                state["reveal"] = {"owner": owner, "name": self.players.get(owner, {}).get("name", chain[0].get("author", "Player")),
-                                   "chain": chain, "index": self.reveal_index + 1,
-                                   "total": len(owners)}
+                revealed.append({"owner": owner,
+                                 "name": self.players.get(owner, {}).get("name", chain[0].get("author", "Player")),
+                                 "chain": chain, "index": index + 1, "total": len(owners)})
+            if revealed:
+                state["reveal"] = {**revealed[-1], "chains": revealed}
         return state
 
     async def _send_state(self, websocket):
@@ -418,6 +420,7 @@ class TelephoneManager:
             await asyncio.sleep(0.04 if style == "encounter_spiral" else 0.06)
 
     async def _finish_round(self):
+        auto_reveal_generation = None
         with self.lock:
             if self.phase not in ("write", "draw"):
                 return
@@ -438,6 +441,8 @@ class TelephoneManager:
                 self.phase = "reveal"
                 self.deadline = None
                 self.reveal_index = -1
+                self.reveal_generation += 1
+                auto_reveal_generation = self.reveal_generation
             else:
                 ids = list(self.players)
                 old = dict(self.assignments)
@@ -451,30 +456,10 @@ class TelephoneManager:
                 self.loop.create_task(self._countdown(generation))
             self._display_frame()
         await self.broadcast()
+        if auto_reveal_generation is not None and self.loop is not None:
+            self.loop.create_task(self._auto_reveal(auto_reveal_generation))
 
-    async def reveal_next(self):
-        with self.lock:
-            if not self.active or self.phase != "reveal":
-                raise ValueError("reveal is not ready")
-            total = len(self.chains)
-            if self.reveal_index + 1 >= total:
-                return {"done": True, "revealed": total}
-            self.reveal_index += 1
-            self.reveal_drawing_step = -1
-            self.reveal_generation += 1
-            generation = self.reveal_generation
-            owner = list(self.chains)[self.reveal_index]
-            chain = list(self.chains[owner])
-            if chain and chain[0]["type"] == "draw" and not chain[0].get("skipped"):
-                self.reveal_drawing_step = 0
-            self._display_frame()
-            if self.loop is not None and chain:
-                self.loop.create_task(self._reveal_chain_flow(owner, generation))
-            result = {"done": False, "revealed": self.reveal_index + 1, "total": total}
-        await self.broadcast()
-        return result
-
-    async def _reveal_chain_flow(self, owner, generation):
+    async def _auto_reveal(self, generation):
         for value in ("3", "2", "1", "GO"):
             started = time.monotonic()
             while time.monotonic() - started < 1:
@@ -490,14 +475,23 @@ class TelephoneManager:
                     self.frame = frame
                     set_game_frame(frame)
                 await asyncio.sleep(1 / 16)
-        with self.lock:
-            if (not self.active or self.phase != "reveal"
-                    or generation != self.reveal_generation):
-                return
-            chain = self.chains[owner]
-            self.reveal_drawing_step = 0 if chain and chain[0]["type"] == "draw" and not chain[0].get("skipped") else -1
-            self._display_frame()
-        await self._cycle_reveal(owner, generation)
+        for index, owner in enumerate(list(self.chains)):
+            with self.lock:
+                if (not self.active or self.phase != "reveal"
+                        or generation != self.reveal_generation):
+                    return
+            if index:
+                await self._led_transition(generation, "reveal", LED_TRANSITIONS[index % len(LED_TRANSITIONS)])
+            with self.lock:
+                if (not self.active or self.phase != "reveal"
+                        or generation != self.reveal_generation):
+                    return
+                self.reveal_index = index
+                chain = list(self.chains[owner])
+                self.reveal_drawing_step = 0 if chain and chain[0]["type"] == "draw" and not chain[0].get("skipped") else -1
+                self._display_frame()
+            await self.broadcast()
+            await self._cycle_reveal(owner, generation)
 
     async def _cycle_reveal(self, owner, generation):
         chain = list(self.chains[owner])

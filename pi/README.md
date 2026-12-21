@@ -85,11 +85,11 @@ and green at 8 fps, a white and red chase, and an icy aurora shimmer on each
 successive phase. One submission indicator per player remains visible. The transition
 after GO follows the current phase’s style, cycling through a Gen 1 encounter
 spiral that sweeps out and back in, checkerboard, Venetian blinds, diamond,
-and a simpler spiral wipe. During reveal, the LEDs use the matching style for
-each chain step as the host advances chains.
-Each chain begins playing after a 3, 2, 1, GO countdown, and its previous
-drawing stays visible through text steps. Players see each chain’s full
-sequence of prompts, drawings, and descriptions.
+and a simpler spiral wipe. After the last phase, the LED reveal starts
+automatically after a 3, 2, 1, GO countdown and plays every chain in order.
+The previous drawing stays visible through text steps. Phones keep each chain
+visible as it plays, so the final client view contains every chain with its
+full sequence of prompts, drawings, and descriptions.
 
 - `POST /pattern` — JSON body: `{"example":"twink","brightness":0.6}`.
   Example names match case-insensitive substrings; exact names take priority.
