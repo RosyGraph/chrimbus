@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>Chrimbus Pictionary</title>
+  <style>
+    :root{color-scheme:dark;font:16px system-ui;background:#12151b;color:#f2f4f8}body{max-width:42rem;margin:auto;padding:1rem}h1{margin:.4rem 0 1rem}label{display:block;margin:.7rem 0 .25rem}input,button{font:inherit;color:inherit;background:#202630;border:1px solid #647084;border-radius:.4rem;padding:.65rem}input{box-sizing:border-box;width:100%}button{cursor:pointer}button:disabled{opacity:.4}form{display:flex;gap:.5rem}form input{min-width:0;flex:1}#canvas{display:block;width:100%;height:55vh;min-height:250px;background:white;border-radius:.5rem;touch-action:none;margin:.75rem 0}#status{color:#b4bdcc;min-height:1.4em}#players{padding-left:1.25rem}#prompt{font-size:1.3rem;font-weight:700;color:#a4f3c4}#drawer-tools{margin:.75rem 0}#guesses{max-height:9rem;overflow:auto;color:#d4dae4}
+  </style>
+</head>
+<body>
+  <h1>Chrimbus Pictionary</h1><p id="status">Join the game using the PIN from the Pi.</p>
+  <form id="join"><input id="pin" inputmode="numeric" maxlength="6" placeholder="6-digit PIN" required><input id="name" maxlength="32" placeholder="Your name" required><button>Join</button></form>
+  <p id="prompt"></p><canvas id="canvas" aria-label="Drawing canvas"></canvas>
+  <div id="drawer-tools" hidden><button id="clear">Clear drawing</button> <label for="winner">Who guessed it?</label><select id="winner"></select><button id="award">Award point and next turn</button></div>
+  <ul id="players"></ul><form id="guess"><input id="guess-text" maxlength="100" placeholder="Your guess"><button>Guess</button></form><div id="guesses" aria-live="polite"></div>
+  <script>
+    const $=s=>document.querySelector(s), canvas=$('#canvas'), ctx=canvas.getContext('2d');let ws,me,drawer,active=false,drawing=false;
+    const saved=localStorage.getItem('chrimbus-player-token');
+    function resize(){const r=canvas.getBoundingClientRect(),d=window.devicePixelRatio||1;canvas.width=Math.round(r.width*d);canvas.height=Math.round(r.height*d);ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height)}resize();addEventListener('resize',resize);
+    function connect(payload){const scheme=location.protocol==='https:'?'wss':'ws';ws=new WebSocket(`${scheme}://${location.host}/ws`);ws.onopen=()=>ws.send(JSON.stringify({type:'join',...payload}));ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='error'){$('#status').textContent=m.error;return}if(m.type==='joined'){me=m.token;localStorage.setItem('chrimbus-player-token',me);$('#join').hidden=true;$('#status').textContent='Connected';return}if(m.type==='state'){active=m.active;drawer=m.drawer;const players=m.players||[];$('#players').replaceChildren(...players.map(p=>{const li=document.createElement('li');li.textContent=`${p.name}: ${p.score}${p.id===drawer?' · drawing':''}${!p.connected?' · reconnecting':''}`;return li}));$('#prompt').textContent=me===drawer?`Draw: ${m.prompt||''}`:'';$('#canvas').style.opacity=me===drawer?'1':'.72';$('#drawer-tools').hidden=me!==drawer;$('#guess').hidden=me===drawer||!active;const sel=$('#winner');sel.replaceChildren(...players.filter(p=>p.id!==me).map(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=p.name;return o}));}if(m.type==='draw'){if(m.clear)resize();else for(const [x,y] of m.points){ctx.beginPath();ctx.arc(x*canvas.width,y*canvas.height,Math.max(4,canvas.width*.009),0,Math.PI*2);ctx.fillStyle='#111';ctx.fill()}}if(m.type==='guess'){const p=document.createElement('p');p.textContent=`${m.name}: ${m.text}`;$('#guesses').prepend(p)}};ws.onclose=()=>{if(me){$('#status').textContent='Disconnected; reconnecting…';setTimeout(()=>connect({pin:$('#pin').value,token:me}),1200)}}}
+    $('#join').onsubmit=e=>{e.preventDefault();connect({pin:$('#pin').value,name:$('#name').value,token:saved||undefined})};
+    function norm(e){const r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))]}
+    canvas.onpointerdown=e=>{if(me!==drawer||!ws||ws.readyState!==1)return;drawing=true;canvas.setPointerCapture(e.pointerId);ctx.beginPath();const [x,y]=norm(e);ctx.moveTo(x*canvas.width,y*canvas.height);ws.send(JSON.stringify({type:'draw',points:[[x,y]]}))};
+    canvas.onpointermove=e=>{if(!drawing)return;const [x,y]=norm(e);ctx.lineTo(x*canvas.width,y*canvas.height);ctx.strokeStyle='#111';ctx.lineWidth=Math.max(8,canvas.width*.018);ctx.lineCap='round';ctx.stroke();ws.send(JSON.stringify({type:'draw',points:[[x,y]]}))};canvas.onpointerup=()=>drawing=false;canvas.onpointercancel=()=>drawing=false;
+    $('#clear').onclick=()=>{resize();if(ws?.readyState===1)ws.send(JSON.stringify({type:'draw',clear:true,points:[]}))};$('#award').onclick=()=>{if(ws?.readyState===1)ws.send(JSON.stringify({type:'award',player:$('#winner').value}));$('#guesses').replaceChildren()};
+    $('#guess').onsubmit=e=>{e.preventDefault();const text=$('#guess-text').value.trim();if(text&&ws?.readyState===1)ws.send(JSON.stringify({type:'guess',text}));$('#guess-text').value=''};
+  </script>
+</body></html>

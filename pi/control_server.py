@@ -33,6 +33,7 @@ from playback import (
     shutdown_playback,
 )
 from railway_client import poll_forever
+from game_server import GameManager, GameServer
 
 
 MAX_REQUEST_BYTES = 16_384
@@ -150,7 +151,7 @@ def api_admin_request(path="", method="GET", payload=None):
 
 
 
-def make_handler(api_token, is_enabled=lambda: True):
+def make_handler(api_token, is_enabled=lambda: True, game_manager=None):
     class Handler(BaseHTTPRequestHandler):
         def _json(self, status, payload):
             body = json.dumps(payload).encode()
@@ -227,7 +228,7 @@ def make_handler(api_token, is_enabled=lambda: True):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if self.path not in ("/status", "/examples", "/schedule", "/admin/users/list"):
+            if self.path not in ("/status", "/examples", "/schedule", "/admin/users/list", "/pictionary"):
                 self._json(404, {"error": "not found"})
                 return
             if self.path in ("/examples", "/schedule", "/admin/users/list") and not self._local_only():
@@ -237,6 +238,9 @@ def make_handler(api_token, is_enabled=lambda: True):
             if self.path == "/admin/users/list":
                 status, result = api_admin_request()
                 self._json(status, result)
+                return
+            if self.path == "/pictionary":
+                self._json(200, game_manager.status())
                 return
             if self.path == "/examples":
                 self._json(200, {"examples": [path.stem for path in sorted(EXAMPLES_DIR.glob("*.json"))]})
@@ -248,12 +252,21 @@ def make_handler(api_token, is_enabled=lambda: True):
             self._json(200, get_status())
 
         def do_POST(self):
-            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule", "/admin/users/create") and not re.fullmatch(r"/admin/users/[0-9]+/revoke", self.path):
+            if self.path not in ("/pattern", "/stop", "/diagnostic", "/parade", "/skip", "/report", "/schedule", "/admin/users/create", "/pictionary/start", "/pictionary/end") and not re.fullmatch(r"/admin/users/[0-9]+/revoke", self.path):
                 self._json(404, {"error": "not found"})
                 return
             if (self.path == "/schedule" or self.path.startswith("/admin/users/")) and not self._local_only():
                 return
             if not self._authorized():
+                return
+            if self.path == "/pictionary/start":
+                try:
+                    self._json(202, game_manager.start())
+                except (OSError, ValueError) as error:
+                    self._json(400, {"error": str(error)})
+                return
+            if self.path == "/pictionary/end":
+                self._json(200, game_manager.end())
                 return
             if self.path == "/admin/users/create":
                 try:
@@ -400,6 +413,8 @@ def main():
 
     host = os.environ.get("CHRIMBUS_PI_HOST", "0.0.0.0")
     port = int(os.environ.get("CHRIMBUS_PI_PORT", "8765"))
+    game_host = os.environ.get("CHRIMBUS_GAME_HOST", host)
+    game_port = int(os.environ.get("CHRIMBUS_GAME_PORT", "8766"))
 
     def receive_remote_animation(animation):
         try:
@@ -434,12 +449,15 @@ def main():
         daemon=True,
     )
     schedule_monitor = threading.Thread(target=monitor_schedule, name="pi-schedule", daemon=True)
-    server = ThreadingHTTPServer((host, port), make_handler(token, is_enabled))
+    game_manager = GameManager(game_port)
+    game_server = GameServer(game_manager, game_host, game_port)
+    server = ThreadingHTTPServer((host, port), make_handler(token, is_enabled, game_manager))
 
     def handle_sigterm(signum, frame):
         raise KeyboardInterrupt
 
     print(f"Chrimbus Pi control listening on {host}:{port}")
+    print(f"Chrimbus Pictionary listening on http://{game_host}:{game_port}", flush=True)
     if OPERATING_WINDOW is None:
         print("Pi active window: all day", flush=True)
     else:
@@ -452,6 +470,7 @@ def main():
     try:
         signal.signal(signal.SIGTERM, handle_sigterm)
         worker.start()
+        game_server.start()
         if is_enabled():
             enqueue_fallback(is_enabled)
         railway_client.start()
@@ -462,6 +481,7 @@ def main():
     finally:
         shutdown_event.set()
         server.server_close()
+        game_server.stop()
         shutdown_playback(worker)
         if schedule_monitor.is_alive():
             schedule_monitor.join(timeout=1)

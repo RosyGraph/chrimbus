@@ -70,6 +70,13 @@
       <button id="blackout" class="file-button">Blackout</button>
     </section>
 
+    <section aria-labelledby="pictionary-title">
+      <h2 id="pictionary-title">Pictionary</h2>
+      <p id="pictionary-status" class="muted">No game running.</p>
+      <button id="pictionary-start" class="file-button">Start new game</button>
+      <button id="pictionary-end" class="file-button" disabled>End game</button>
+    </section>
+
     <section aria-labelledby="schedule-title">
       <h2 id="schedule-title">Active hours</h2>
       <p class="muted">Times use the Pi’s local timezone. Leave both blank to run all day.</p>
@@ -103,6 +110,7 @@
       const skip = document.querySelector("#skip");
       const userList = document.querySelector("#users");
       const userNotice = document.querySelector("#user-notice");
+      const pictionaryStatus = document.querySelector("#pictionary-status");
       let lastState;
 
       async function api(path, options = {}) {
@@ -161,6 +169,27 @@
       document.querySelector("#parade").addEventListener("click", () => action("/parade"));
       skip.addEventListener("click", () => action("/skip"));
       document.querySelector("#blackout").addEventListener("click", () => action("/stop"));
+      async function refreshPictionary() {
+        try {
+          const game = await api("/pictionary");
+          document.querySelector("#pictionary-end").disabled = !game.active;
+          pictionaryStatus.replaceChildren();
+          if (!game.active) { pictionaryStatus.textContent = "No game running."; return; }
+          pictionaryStatus.append(document.createTextNode(`PIN: ${game.pin} · `));
+          const link = document.createElement("a");
+          link.href = `http://${location.hostname}:${game.port || 8766}/`;
+          link.textContent = link.href;
+          pictionaryStatus.append(link);
+        } catch (error) { pictionaryStatus.textContent = error.message; }
+      }
+      document.querySelector("#pictionary-start").addEventListener("click", async () => {
+        try { await api("/pictionary/start", { method: "POST" }); await refreshPictionary(); }
+        catch (error) { pictionaryStatus.textContent = error.message; }
+      });
+      document.querySelector("#pictionary-end").addEventListener("click", async () => {
+        try { await api("/pictionary/end", { method: "POST" }); await refreshPictionary(); }
+        catch (error) { pictionaryStatus.textContent = error.message; }
+      });
       document.querySelector("#schedule-form").addEventListener("submit", (event) => {
         event.preventDefault();
         action("/schedule", {
@@ -256,7 +285,9 @@
           notice.textContent = error.message;
         }
         await refreshStatus();
+        await refreshPictionary();
         window.setInterval(refreshStatus, 3000);
+        window.setInterval(refreshPictionary, 3000);
       }
 
       initialize();

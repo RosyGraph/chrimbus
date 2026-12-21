@@ -38,6 +38,28 @@ The local admin panel also lets you issue API keys, copy a POST command for
 someone to claim a key, and remove a user. Claim commands work once and expire
 after 24 hours. Generated keys are not yet accepted by API endpoints.
 
+## Pictionary MVP
+
+The Pi control service starts a separate local-network Pictionary server on
+port `8766` by default. Set `CHRIMBUS_GAME_HOST` or `CHRIMBUS_GAME_PORT` to
+change its bind address or port. Install the Pi project dependencies to include
+the `websockets` package. Add one holiday prompt per line to
+`pi/pictionary-prompts.txt`.
+
+From the admin panel, use **Start new game** to create a new six-digit PIN, or
+**End game** to stop the round. Starting again invalidates the old PIN. The
+panel shows the player URL (`http://<pi-host>:8766/`) and active PIN. Players
+join from their phones with a name and PIN. The first player draws; other
+players send guesses. The drawer selects the player who got it right to award
+one point and pass the drawing turn. Player tokens restore a session after a
+phone reconnects; disconnected players remain in the roster for five minutes.
+
+The game WebSocket and page share port `8766`. Drawing updates are sent to
+the LED playback worker. This first version keeps state in memory, so a Pi
+service restart ends the game. If the game page is opened from an HTTPS admin
+page, it is a separate top-level HTTP link to the Pi and may need the browser's
+usual local-network access permission.
+
 - `POST /pattern` — JSON body: `{"example":"twink","brightness":0.6}`.
   Example names match case-insensitive substrings; exact names take priority.
   Unknown names return `404`; ambiguous names return `409` with matches.

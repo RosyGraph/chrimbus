@@ -11,4 +11,5 @@ dependencies = [
     "adafruit-blinka",
     "adafruit-circuitpython-neopixel",
     "rpi-ws281x",
+    "websockets>=12,<14",
 ]
