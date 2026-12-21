@@ -80,13 +80,14 @@ preceded by a 3, 2, 1, GO countdown.
 A round advances early when every
 connected player submits. Each phone receives only its assigned chain entry
 until reveal. During the lobby, LEDs show the connected-player count; during
-rounds, the large thin timer digits cycle through a rainbow sweep, alternating
-red and green, a white and red chase, and an icy aurora shimmer. One submission
-indicator per player remains visible. After each GO, a Poké Ball wipe opens
-into the round. During reveal, the host advances chains and their drawings
-cycle on the LEDs, with retro spiral, checkerboard, Venetian blind, diamond,
-and starburst wipes between chain steps. Players see each chain’s full sequence
-of prompts, drawings, and descriptions.
+rounds, the large thin timer digits advance through rainbow, alternating red
+and green, a white and red chase, and an icy aurora shimmer on each successive
+phase. One submission indicator per player remains visible. The transition
+after GO follows the current phase’s style, cycling through Poké Ball, retro
+spiral, checkerboard, Venetian blinds, and diamond wipes. During reveal, the
+LEDs use the matching style for each chain step as the host advances chains
+and drawings. Players see each chain’s full sequence of prompts, drawings, and
+descriptions.
 
 - `POST /pattern` — JSON body: `{"example":"twink","brightness":0.6}`.
   Example names match case-insensitive substrings; exact names take priority.

@@ -16,6 +16,8 @@ from playback import PIXEL_COUNT, enqueue_game, request_stop, set_game_frame
 GEOMETRY_FILE = Path(__file__).resolve().parents[1] / "geometry/geometry.json"
 ROUND_TYPES = ("write", "draw", "write", "draw", "write")
 ROUND_SECONDS = {"write": 30, "draw": 60}
+NUMBER_ANIMATIONS = ("rainbow", "red_green", "red_chase", "aurora")
+LED_TRANSITIONS = ("pokeball", "spiral", "checkerboard", "blinds", "diamond")
 ALLOWED_COLORS = {(255, 255, 255), (255, 40, 40), (40, 220, 90), (50, 120, 255), (255, 210, 45)}
 DIGITS = {
     "0": ("111", "101", "101", "101", "111"), "1": ("010", "110", "010", "010", "111"),
@@ -161,7 +163,7 @@ class TelephoneManager:
         elif self.phase == "reveal" and self.reveal_index >= 0:
             owner = list(self.chains)[self.reveal_index]
             drawings = [entry for entry in self.chains[owner] if entry["type"] == "draw" and not entry.get("skipped")]
-            if drawings:
+            if drawings and 0 <= self.reveal_drawing_step < len(drawings):
                 entry = drawings[min(self.reveal_drawing_step, len(drawings) - 1)]
                 for pixel in entry["pixels"]:
                     if isinstance(pixel, list) and len(pixel) == 2:
@@ -210,23 +212,22 @@ class TelephoneManager:
             return
         animation_started = self.countdown_started if self.phase == "countdown" else self.round_started
         elapsed = time.monotonic() - (animation_started or time.monotonic())
-        style = self.round_index % 4
+        style = NUMBER_ANIMATIONS[self.round_index % len(NUMBER_ANIMATIONS)]
         for position, led in enumerate(leds):
-            if style == 0:  # Rainbow sweep
-                rgb = colorsys.hsv_to_rgb((position / len(leds) + elapsed * 0.1) % 1, 0.95, 1)
+            if style == "rainbow":
+                rgb = colorsys.hsv_to_rgb((position / len(leds) + elapsed * 0.3) % 1, 0.95, 1)
                 rgb = tuple(channel * 255 for channel in rgb)
-            elif style == 1:  # Red and green pixels trade places once a second
+            elif style == "red_green":
                 green_first = int(abs(elapsed)) % 2 == 1
                 is_green = (position % 2 == 0) == green_first
                 rgb = (40, 255, 70) if is_green else (255, 35, 35)
-            elif style == 2:  # White spark chasing around a red number
+            elif style == "red_chase":
                 rgb = (255, 255, 255) if position == int(abs(elapsed) * 4) % len(leds) else (255, 35, 35)
             else:  # Aurora: a cool blue, teal, and violet shimmer
                 hue = (0.48 + 0.17 * ((position / len(leds) + elapsed * 0.07) % 1)) % 1
                 rgb = colorsys.hsv_to_rgb(hue, 0.75, 1)
                 rgb = tuple(channel * 255 for channel in rgb)
-            pulse = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(elapsed * 2 * math.pi))
-            frame[led] = tuple(round(channel * pulse) for channel in rgb)
+            frame[led] = tuple(round(channel) for channel in rgb)
 
     def _draw_number(self, frame, number, color):
         for index in self._number_leds(number):
@@ -351,7 +352,8 @@ class TelephoneManager:
                     self.loop.create_task(self._animate_countdown(generation, value))
             await self.broadcast()
             await asyncio.sleep(1)
-        await self._led_transition(generation, "countdown", "pokeball")
+        transition = LED_TRANSITIONS[self.round_index % len(LED_TRANSITIONS)]
+        await self._led_transition(generation, "countdown", transition)
         with self.lock:
             if not self.active or self.phase != "countdown" or generation != self.countdown_generation:
                 return
@@ -403,10 +405,6 @@ class TelephoneManager:
                         if spiral <= progress:
                             band = int((angle / (2 * math.pi) * 5 + radius * 2) * 4 + step)
                             frame[index] = colors[band % len(colors)]
-                    elif style == "starburst":
-                        angle = math.atan2(dy, dx)
-                        reach = radius + 0.09 * (1 + math.cos(angle * 10 + step * 0.25))
-                        visible = reach <= progress * 1.18
                     elif style == "blinds":
                         visible = (cell_y % 2 == step % 2) or abs(dy) * 2 <= progress
                     elif style == "checkerboard":
@@ -484,8 +482,8 @@ class TelephoneManager:
             if step == 0:
                 await asyncio.sleep(4 if entry["type"] == "draw" and not entry.get("skipped") else 1.5)
                 continue
-            transition_styles = ("spiral", "checkerboard", "blinds", "diamond", "starburst")
-            await self._led_transition(generation, "reveal", transition_styles[(step - 1) % len(transition_styles)])
+            transition = LED_TRANSITIONS[step % len(LED_TRANSITIONS)]
+            await self._led_transition(generation, "reveal", transition)
             with self.lock:
                 if not self.active or self.phase != "reveal" or generation != self.reveal_generation:
                     return
